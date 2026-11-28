@@ -17,7 +17,11 @@ export const orderEndpoint = (kind: OrderKind) => (kind === 'sales' ? '/penjuala
 // Update #045 — DIPROSES ikut bisa diedit: SO/PO hasil form langsung
 // difinalisasi backend (status DRAFT → DIPROSES saat approve); edit tetap
 // diizinkan selama belum SELESAI/DIBATALKAN (guard sama dengan backend).
-export const canEditOrder = (status?: string | null) => status === 'DRAFT' || status === 'DIPROSES';
+// === Update #076 — PO (kind purchase) kini hanya DRAFT yang bisa diedit:
+// PO tidak lagi auto-finalisasi saat dibuat/diedit — user memfinalisasi
+// lewat tombol "Finalisasi" (POST /purchase-order/{id}/finalize) → status
+// DIPROSES + workflow terkunci (require_unposted). SO tetap perilaku lama. ===
+export const canEditOrder = (status?: string | null, kind?: OrderKind) => (kind === 'purchase' ? status === 'DRAFT' : status === 'DRAFT' || status === 'DIPROSES');
 export function formatOrderMoney(value: number | string, currency?: string | null) {
   const amount = formatNumberIDR(value);
   // IDR adalah mata uang dasar — tanpa prefix, cukup angka terformat.
@@ -48,8 +52,13 @@ export interface OrderLine {
   bebas: boolean;
   itemNama: string;
   itemSatuan: string;
+  // === Update #076 — PPh23 PER ITEM (khusus PO, Opsi 1): baris ber-flag
+  //  kena PPh23 dengan tarif barisnya sendiri; baris tanpa flag mengikuti
+  //  tarif dokumen (bila aktif). total_pph23 = Σ PPh23 per baris. ===
+  pph23Applicable: boolean;
+  pph23: string;
 }
-export const newOrderLine = (): OrderLine => ({ key: crypto.randomUUID(), barangId: '', satuanId: '', harga: '', qty: '1', diskon: '0', salesOrderId: '', jenisPembelian: '', ropItemId: '', bebas: false, itemNama: '', itemSatuan: '' });
+export const newOrderLine = (): OrderLine => ({ key: crypto.randomUUID(), barangId: '', satuanId: '', harga: '', qty: '1', diskon: '0', salesOrderId: '', jenisPembelian: '', ropItemId: '', bebas: false, itemNama: '', itemSatuan: '', pph23Applicable: false, pph23: '2' });
 export function orderLinesFromResponse(order: OrderResponse): OrderLine[] {
   return order.details.map((line) => {
     // Update #002: salesOrderId/jenisPembelian hanya ada di detail PO —
@@ -62,15 +71,17 @@ export function orderLinesFromResponse(order: OrderResponse): OrderLine[] {
     // === Update #061 — diskon per baris dipangkas desimalnya ("0.00" Decimal
     // backend → "0"): tanpa ini kolom Diskon di form edit/detail PO tampil
     // "0,00". Harga aman (CurrencyInput memangkas ".00"); qty backend int. ===
-    return { key: line.id, barangId: line.barangId || '', satuanId: line.satuanId || '', harga: String(line.harga), qty: String(line.qty), diskon: trimDecimalString(line.diskon ?? 0, '0'), salesOrderId: poLine.salesOrderId || '', jenisPembelian: poLine.jenisPembelian || '', ropItemId: poLine.ropItemId || '', ropNo: poLine.ropItem?.ropNo || '', bebas, itemNama: soLine.itemNama || '', itemSatuan: soLine.itemSatuan || '' };
+    return { key: line.id, barangId: line.barangId || '', satuanId: line.satuanId || '', harga: String(line.harga), qty: String(line.qty), diskon: trimDecimalString(line.diskon ?? 0, '0'), salesOrderId: poLine.salesOrderId || '', jenisPembelian: poLine.jenisPembelian || '', ropItemId: poLine.ropItemId || '', ropNo: poLine.ropItem?.ropNo || '', bebas, itemNama: soLine.itemNama || '', itemSatuan: soLine.itemSatuan || '', pph23Applicable: !!poLine.pph23Applicable, pph23: trimDecimalString(poLine.pph23 ?? 2, '2') };
   });
 }
-export function serializeOrderLines(lines: OrderLine[]) {
+export function serializeOrderLines(lines: OrderLine[], kind?: OrderKind) {
   // Update #002: subTotal WAJIB ikut terkirim — backend PUT /purchase-order
   // membaca d["sub_total"] langsung (KeyError bila absen); salesOrderId &
   // jenisPembelian untuk tracking item ke SO + tujuan posting per baris.
   // Update #032: baris ITEM BEBAS (khusus SO) ikut terkirim — barangId null
   // + itemNama/itemSatuan; baris tetap wajib punya salah satu sumber.
+  // Update #076: item bebas kini dipakai JUGA oleh PO; PPh23 per baris
+  // (khusus PO) ikut terkirim (pph23Applicable + pph23).
   return lines
     .filter((line) => line.barangId || line.bebas)
     .map((line) => {
@@ -93,7 +104,10 @@ export function serializeOrderLines(lines: OrderLine[]) {
         jenisPembelian: line.jenisPembelian || null,
         // Update #037 — jejak baris ROP ikut terkirim (round-trip) supaya
         // link tidak lepas saat PO draft di-edit (backend replace-all details).
-        ropItemId: line.ropItemId || null
+        ropItemId: line.ropItemId || null,
+        // === Update #076 — PPh23 per item (Opsi 1, khusus PO; schema SO
+        // mengabaikan field ini — BaseSchema drop extra). ===
+        ...(kind === 'purchase' ? { pph23Applicable: !!line.pph23Applicable, pph23: Number(line.pph23) || 2 } : {})
       };
     });
 }
@@ -172,7 +186,7 @@ export function serializeOrderHeader(kind: OrderKind, header: OrderHeader) {
   return result as Record<string, string | number | boolean | null>;
 }
 
-type DetailLike = { barangId?: string | null; itemNama?: string | null; itemSatuan?: string | null; satuanId?: string | null; harga: number | string; qty: number | string; diskon?: number | string | null; salesOrderId?: string | null; jenisPembelian?: string | null; ropItemId?: string | null };
+type DetailLike = { barangId?: string | null; itemNama?: string | null; itemSatuan?: string | null; satuanId?: string | null; harga: number | string; qty: number | string; diskon?: number | string | null; salesOrderId?: string | null; jenisPembelian?: string | null; ropItemId?: string | null; pph23Applicable?: boolean | null; pph23?: number | string | null };
 function detailSignature(lines: DetailLike[]) {
   // There is no sequence field in the API; response ordering is not a detail edit.
   // Update #002: salesOrderId + jenisPembelian ikut signature — perubahan
@@ -182,14 +196,16 @@ function detailSignature(lines: DetailLike[]) {
   // Update #037: ropItemId ikut signature — hilangnya link ROP (mis. baris
   // dihapus & ditambah ulang) terdeteksi sebagai detail change.
   // Update #042: field dp per-baris dihapus (baris SO selalu nilai penuh).
-  return JSON.stringify(lines.map((line) => JSON.stringify([line.barangId || null, line.itemNama || null, line.itemSatuan || null, line.satuanId || null, Number(line.harga), Number(line.qty), Number(line.diskon ?? 0), line.salesOrderId || null, line.jenisPembelian || null, line.ropItemId || null])).sort());
+  // Update #076: pph23Applicable/pph23 per baris ikut signature — perubahan
+  // PPh23 per item terdeteksi sebagai detail change (payload.details dikirim).
+  return JSON.stringify(lines.map((line) => JSON.stringify([line.barangId || null, line.itemNama || null, line.itemSatuan || null, line.satuanId || null, Number(line.harga), Number(line.qty), Number(line.diskon ?? 0), line.salesOrderId || null, line.jenisPembelian || null, line.ropItemId || null, !!line.pph23Applicable, Number(line.pph23 ?? 2)])).sort());
 }
 export function buildOrderUpdate(kind: OrderKind, header: OrderHeader, lines: OrderLine[], original: OrderResponse) {
   const previous = serializeOrderHeader(kind, orderHeaderFromResponse(original));
   const current = serializeOrderHeader(kind, header);
   const payload: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(current)) if (value !== previous[key]) payload[key] = value;
-  const details = serializeOrderLines(lines);
+  const details = serializeOrderLines(lines, kind);
   if (detailSignature(details) !== detailSignature(original.details)) payload.details = details;
   return payload;
 }
@@ -208,7 +224,7 @@ export async function persistOrder(kind: OrderKind, payload: Record<string, unkn
   const endpoint = orderEndpoint(kind);
   if (id) {
     const latest = await api.get<OrderResponse>(`${endpoint}/${id}`);
-    if (!canEditOrder(latest.status)) throw new Error(`Dokumen berstatus ${latest.status}. Hanya dokumen DRAFT yang dapat diedit. Muat ulang dokumen.`);
+    if (!canEditOrder(latest.status, kind)) throw new Error(`Dokumen berstatus ${latest.status}. Hanya dokumen DRAFT yang dapat diedit. Muat ulang dokumen.`);
   }
   const saved = id ? await api.put<OrderResponse>(`${endpoint}/${id}`, payload) : await api.post<OrderResponse>(endpoint, { ...payload, autoPostJurnal: false });
   // Keep the ID even if the server ignored fields, so retry cannot create a duplicate.

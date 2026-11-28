@@ -103,3 +103,61 @@ export async function uploadExcelFile(endpoint: string, file: File): Promise<Imp
   if (!res.ok) throw new Error(await parseErrorMessage(res));
   return (await res.json()) as ImportResult;
 }
+
+/**
+ * === Update #076 — upload file Excel ke endpoint PARSE import (multipart,
+ * field "file") dengan tipe respons generik (hasil parse + rows siap masuk
+ * form — ROP item / detail barang PO; tanpa persist ke database). ===
+ */
+export async function uploadExcelFileJson<T>(endpoint: string, file: File): Promise<T> {
+  const headers: Record<string, string> = {};
+  const token = getAuthToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const form = new FormData();
+  form.append('file', file);
+
+  let res: Response;
+  try {
+    res = await fetch(buildExcelUrl(endpoint), { method: 'POST', headers, body: form });
+  } catch {
+    throw new Error('Tidak terhubung ke server');
+  }
+
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  return (await res.json()) as T;
+}
+
+/**
+ * === Update #076 — download file Excel dari endpoint POST (body JSON).
+ * Dipakai export detail barang PO dari form (baris form dikirim ke backend
+ * untuk di-render menjadi .xlsx oleh openpyxl). ===
+ */
+export async function postExcelDownload(endpoint: string, body: unknown, fallbackFilename: string): Promise<void> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getAuthToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  let res: Response;
+  try {
+    res = await fetch(buildExcelUrl(endpoint), { method: 'POST', headers, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('Tidak terhubung ke server');
+  }
+
+  if (!res.ok) throw new Error(await parseErrorMessage(res));
+
+  const blob = await res.blob();
+  const cd = res.headers.get('Content-Disposition') || '';
+  const match = cd.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
+  const filename = match?.[1]?.trim() || fallbackFilename;
+
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}

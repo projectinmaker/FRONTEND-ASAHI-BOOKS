@@ -19,9 +19,11 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Search, Plus, ChevronLeft, ChevronRight, Pencil, Printer, Trash2, Eye, ClipboardList } from 'lucide-react';
+import { Search, Plus, ChevronLeft, ChevronRight, Pencil, Printer, Trash2, Eye, ClipboardList, FileSpreadsheet } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, PaginatedResponse, ApiError } from '@/lib/api';
+// === Update #076 — export daftar ROP tersimpan ke Excel. ===
+import { downloadExcelFile } from '@/lib/excel';
 import { formatDate } from '@/lib/pdf-utils';
 import { useERPStore } from '@/store/erp-store';
 import { useTabStore } from '@/store/tab-store';
@@ -132,6 +134,8 @@ function RequestOrderPartTab({ refreshKey }: { refreshKey?: number }) {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  // === Update #076 — export daftar ROP (loading state tombol). ===
+  const [exporting, setExporting] = useState(false);
   const [skip, setSkip] = useState(0);
 
   const [cancelTarget, setCancelTarget] = useState<RequestOrderPartListRow | null>(null);
@@ -231,21 +235,41 @@ function RequestOrderPartTab({ refreshKey }: { refreshKey?: number }) {
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <CardTitle className="text-base">Daftar Request Order Part</CardTitle>
-            {can(PERM.create) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {/* === Update #076 — export daftar ROP tersimpan ke Excel (satu
+                  baris per item, semua kolom; mengikuti filter status aktif). === */}
               <Button
+                variant="outline"
                 size="sm"
-                className="gap-2"
-                onClick={() =>
-                  openFormTab({
-                    title: 'ROP Baru',
-                    module: 'production',
-                    subPage: 'request-order-part',
-                    formKey: 'rop-create'
-                  })
-                }>
-                <Plus className="h-4 w-4" /> Buat ROP
+                className="gap-1.5"
+                disabled={exporting}
+                onClick={() => {
+                  setExporting(true);
+                  const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+                  downloadExcelFile(`/produksi/request-order-part/export${qs}`, `daftar-rop.xlsx`)
+                    .then(() => toast.success('Export daftar ROP berhasil diunduh'))
+                    .catch((e: unknown) => toast.error(e instanceof Error ? e.message : 'Gagal mengunduh export'))
+                    .finally(() => setExporting(false));
+                }}
+                title="Export semua ROP tersimpan ke Excel (mengikuti filter status)">
+                <FileSpreadsheet className="h-4 w-4" /> Export
               </Button>
-            )}
+              {can(PERM.create) && (
+                <Button
+                  size="sm"
+                  className="gap-2"
+                  onClick={() =>
+                    openFormTab({
+                      title: 'ROP Baru',
+                      module: 'production',
+                      subPage: 'request-order-part',
+                      formKey: 'rop-create'
+                    })
+                  }>
+                  <Plus className="h-4 w-4" /> Buat ROP
+                </Button>
+              )}
+            </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-4 p-0">

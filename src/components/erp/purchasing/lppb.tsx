@@ -578,11 +578,12 @@ export function LppbForm({ lppbId }: { lppbId?: string }) {
         return {
           key: nextRowKey(),
           isJasa: false,
-          barangId: d.barangId,
+          // === Update #076 — barangId kini opsional (baris item bebas PO). ===
+          barangId: d.barangId ?? null,
           purchaseOrderDetailId: d.purchaseOrderDetailId,
           kodeMaterial: d.kodeBarang || '',
-          deskripsi: d.namaBarang || '',
-          satuan: d.satuanNama || '',
+          deskripsi: d.namaBarang || d.itemNama || '',
+          satuan: d.satuanNama || d.itemSatuan || '',
           qtyPo: Number(d.qtyPesanan) || 0,
           qtyDiterimaSebelumnya: Number(d.qtyDiterima) || 0,
           qtyPenerimaan,

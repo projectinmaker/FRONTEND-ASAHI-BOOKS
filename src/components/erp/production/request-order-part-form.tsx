@@ -41,9 +41,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { QuickAddBarangButton } from '@/components/erp/quick-add';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import { Loader2, Plus, Trash2, Printer, CheckCircle, AlertTriangle } from 'lucide-react';
+import { Loader2, Plus, Trash2, Printer, CheckCircle, AlertTriangle, Upload, FileDown } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
+// === Update #076 — import item form ROP dari Excel (parse server-side). ===
+import { downloadExcelFile, uploadExcelFileJson } from '@/lib/excel';
+import type { RopItemParseResult } from '@/types/api';
 import { formatDate, todayStr } from '@/lib/pdf-utils';
 import { useTabStore } from '@/store/tab-store';
 import { useAuthStore } from '@/store/auth-store';
@@ -437,6 +440,50 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
 
   const addItem = useCallback(() => {
     setItems((prev) => [...prev, emptyItem()]);
+  }, []);
+
+  // ── Update #076 — IMPORT item dari Excel (parse backend → tambah baris) ──
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
+
+  const handleImportFile = useCallback(async (file: File) => {
+    setImporting(true);
+    try {
+      const result = await uploadExcelFileJson<RopItemParseResult>('/produksi/request-order-part/import-parse', file);
+      if (result.rows.length > 0) {
+        setItems((prev) => [
+          ...prev,
+          ...result.rows.map((r) => ({
+            key: newRowKey(),
+            barangId: '',
+            idPart: r.idPart,
+            description: r.description,
+            material: r.material || '',
+            qty: String(r.qty ?? ''),
+            qs: '',
+            keteranganOrder: false,
+            keteranganStok: false
+          }))
+        ]);
+      }
+      toast.success(`Import selesai: ${result.sukses} baris ditambahkan${result.gagal > 0 ? `, ${result.gagal} baris gagal` : ''}`);
+      if (result.errors?.length) {
+        const preview = result.errors
+          .slice(0, 3)
+          .map((e) => `Baris ${e.baris}: ${e.pesan}`)
+          .join('\n');
+        const sisa = result.errors.length - Math.min(result.errors.length, 3);
+        toast.warning(`${preview}${sisa > 0 ? `\n…dan ${sisa} baris lainnya` : ''}`, {
+          duration: 8000,
+          description: 'Perbaiki baris bersangkutan di file lalu import ulang bila perlu.'
+        });
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal mengimpor file');
+    } finally {
+      setImporting(false);
+      if (importInputRef.current) importInputRef.current.value = '';
+    }
   }, []);
 
   // ── Bangun payload items (no urut otomatis, qty number, qs teks) ──
@@ -899,10 +946,36 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                 </Table>
               </div>
               {!readOnly && (
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button variant="outline" size="sm" className="gap-1.5" onClick={addItem}>
                     <Plus className="h-4 w-4" /> Tambah Baris
                   </Button>
+                  {/* === Update #076 — import item dari Excel (kolom ID PART /
+                      DESCRIPTION / MATERIAL / QTY; template unduh di bawah). === */}
+                  <Button variant="outline" size="sm" className="gap-1.5" onClick={() => importInputRef.current?.click()} disabled={importing} title="Import baris item dari file Excel (kolom: ID PART, DESCRIPTION, MATERIAL, QTY)">
+                    {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Import Excel
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1.5"
+                    onClick={() => {
+                      downloadExcelFile('/produksi/request-order-part/import-template', 'template-import-item-rop.xlsx').catch((e: unknown) => toast.error(e instanceof Error ? e.message : 'Gagal mengunduh template'));
+                    }}
+                    title="Unduh template import (ID PART, DESCRIPTION, MATERIAL, QTY)">
+                    <FileDown className="h-4 w-4" /> Template
+                  </Button>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept=".xlsx"
+                    className="hidden"
+                    aria-label="Pilih file Excel import item ROP"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleImportFile(f);
+                    }}
+                  />
                 </div>
               )}
               <p className="text-xs text-muted-foreground">MASTER BARANG opsional — pilih dari master agar stok gudang terbaca akurat (ID PART terisi otomatis dari kode; klik ikon + untuk tambah barang baru ke master). · QTY = jumlah yang di-order · QS = kode stok/part (tipe seperti ID PART) · Keterangan ORDER/STOK = centang (✓ tercetak di dokumen; baris lama berteks tetap tampil apa adanya).</p>

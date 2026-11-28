@@ -155,6 +155,12 @@ interface FormDetailRow {
   tanggalKedaluwarsa: string;
   // === Tarik data PO (Task 16-c2): link baris ke line PO sumber ===
   purchaseOrderDetailId?: string;
+  // === Update #076 — baris ITEM BEBAS (ditarik dari baris PO bebas — jasa/
+  // item di luar master barang): barangId kosong + nama teks di itemNama;
+  // baris tidak menggerakkan stok saat penerimaan difinalisasi. ===
+  bebas?: boolean;
+  itemNama?: string;
+  itemSatuan?: string;
 }
 
 interface FormBiayaRow {
@@ -164,7 +170,7 @@ interface FormBiayaRow {
 }
 
 function newDetailRow(): FormDetailRow {
-  return { id: crypto.randomUUID(), barangId: '', kodeBarang: '', barangNama: '', harga: '', qty: '1', diskon: '0', satuanId: '', satuanNama: '', hargaPerolehan: '', tanggalKedaluwarsa: '' };
+  return { id: crypto.randomUUID(), barangId: '', kodeBarang: '', barangNama: '', harga: '', qty: '1', diskon: '0', satuanId: '', satuanNama: '', hargaPerolehan: '', tanggalKedaluwarsa: '', bebas: false, itemNama: '', itemSatuan: '' };
 }
 
 function newBiayaRow(): FormBiayaRow {
@@ -481,7 +487,7 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, metode
             {rows.map((row) => (
               <TableRow key={row.id}>
                 <TableCell className="font-mono text-xs">
-                  {row.kodeBarang || '-'}
+                  {row.bebas ? <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600">item bebas</span> : row.kodeBarang || '-'}
                   {row.purchaseOrderDetailId && (
                     <span className="ml-1.5 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700" title="Baris ter-link ke line Purchase Order">
                       PO
@@ -489,33 +495,48 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, metode
                   )}
                 </TableCell>
                 <TableCell>
-                  <div className="flex items-center gap-1">
-                    <SearchableDropdown className="min-w-0 flex-1" value={row.barangId} onValueChange={(v) => updateRow(row.id, 'barangId', v)} options={barangOptions.map((b) => ({ id: b.id, label: b.nama, subtitle: b.kode }))} placeholder="Pilih barang..." compact />
-                    {/* Update #007: quick add barang langsung di baris */}
-                    <QuickAddBarangButton
-                      compact
-                      onCreated={(b) => {
-                        const drop = toBarangDropdown(b);
-                        onBarangCreated?.(b);
-                        applyBarang(row.id, b.id, drop, b.satuan?.nama);
-                      }}
-                    />
-                  </div>
+                  {/* === Update #076 — baris item bebas hasil tarikan PO: nama
+                      tampil read-only (mengikuti PO; tidak bisa dipilih dari
+                      master karena bukan barang master). === */}
+                  {row.bebas && row.purchaseOrderDetailId ? (
+                    <Input aria-label="Nama item bebas" className="h-8 text-xs" value={row.itemNama || row.barangNama || ''} disabled title="Baris item bebas dari PO — nama mengikuti dokumen sumber" />
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <SearchableDropdown className="min-w-0 flex-1" value={row.barangId} onValueChange={(v) => updateRow(row.id, 'barangId', v)} options={barangOptions.map((b) => ({ id: b.id, label: b.nama, subtitle: b.kode }))} placeholder="Pilih barang..." compact />
+                      {/* Update #007: quick add barang langsung di baris */}
+                      <QuickAddBarangButton
+                        compact
+                        onCreated={(b) => {
+                          const drop = toBarangDropdown(b);
+                          onBarangCreated?.(b);
+                          applyBarang(row.id, b.id, drop, b.satuan?.nama);
+                        }}
+                      />
+                    </div>
+                  )}
                 </TableCell>
                 <TableCell>
                   <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={1} step={1} aria-invalid={!!row.barangId && (!Number.isInteger(Number(row.qty)) || Number(row.qty) < 1)} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} />
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center gap-1">
-                    <SearchableDropdown className="min-w-0 flex-1" value={row.satuanId} onValueChange={(v) => updateRow(row.id, 'satuanId', v)} options={satuanOptions.map((s) => ({ id: s.id, label: s.nama }))} placeholder="Pilih..." compact />
-                    {/* Update #007: quick add satuan langsung di baris */}
-                    <QuickAddSatuanButton
-                      compact
-                      onCreated={(s) => {
-                        onSatuanCreated?.(s);
-                        updateRow(row.id, 'satuanId', s.id);
-                      }}
-                    />
+                    {/* === Update #076 — baris item bebas tarikan PO: satuan
+                        teks read-only (mengikuti PO). === */}
+                    {row.bebas && row.purchaseOrderDetailId ? (
+                      <Input aria-label="Satuan item bebas" className="h-8 text-xs" value={row.itemSatuan || row.satuanNama || ''} disabled title="Satuan mengikuti dokumen sumber (item bebas)" />
+                    ) : (
+                      <>
+                        <SearchableDropdown className="min-w-0 flex-1" value={row.satuanId} onValueChange={(v) => updateRow(row.id, 'satuanId', v)} options={satuanOptions.map((s) => ({ id: s.id, label: s.nama }))} placeholder="Pilih..." compact />
+                        {/* Update #007: quick add satuan langsung di baris */}
+                        <QuickAddSatuanButton
+                          compact
+                          onCreated={(s) => {
+                            onSatuanCreated?.(s);
+                            updateRow(row.id, 'satuanId', s.id);
+                          }}
+                        />
+                      </>
+                    )}
                   </div>
                 </TableCell>
                 {hasFefoRow && (
@@ -1185,9 +1206,14 @@ export function PenerimaanCreateForm({ initialPurchaseOrderId }: { initialPurcha
         setFDetail(
           rows.map((d) => ({
             id: crypto.randomUUID(),
-            barangId: d.barangId,
+            // === Update #076 — baris item bebas (barang NULL) dari PO:
+            // barangId kosong + nama/satuan teks snapshot. ===
+            barangId: d.barangId || '',
+            bebas: !d.barangId,
+            itemNama: d.itemNama || '',
+            itemSatuan: d.itemSatuan || '',
             kodeBarang: d.kodeBarang || '',
-            barangNama: d.namaBarang || '',
+            barangNama: d.namaBarang || d.itemNama || '',
             harga: String(d.harga ?? 0),
             qty: String(d.sisaTerima),
             diskon: String(d.diskon ?? 0),
@@ -1245,11 +1271,15 @@ export function PenerimaanCreateForm({ initialPurchaseOrderId }: { initialPurcha
     setSubmitting(true);
     try {
       const details: PenerimaanBarangDetailCreate[] = fDetail
-        .filter((r) => r.barangId)
+        // === Update #076 — baris item bebas ikut (barangId null + nama/satuan
+        // teks — tidak menggerakkan stok saat penerimaan difinalisasi). ===
+        .filter((r) => r.barangId || (r.bebas && (r.itemNama || r.barangNama || '').trim()))
         .map((r) => ({
-          barangId: r.barangId,
+          barangId: r.bebas ? null : r.barangId,
+          itemNama: r.bebas ? (r.itemNama || r.barangNama || '').trim() : null,
+          itemSatuan: r.bebas ? (r.itemSatuan || r.satuanNama || '').trim() || null : null,
           qty: Number(r.qty),
-          satuanId: r.satuanId,
+          satuanId: r.bebas ? null : r.satuanId || null,
           hargaPerolehan: r.hargaPerolehan ? Number(r.hargaPerolehan) : null,
           tanggalKedaluwarsa: r.tanggalKedaluwarsa || null,
           // Task 16-c2: link per baris ke line PO (bila baris ditarik dari PO).
@@ -1948,9 +1978,13 @@ function InvoiceCreateForm() {
         setFDetail(
           rows.map((d) => ({
             id: crypto.randomUUID(),
-            barangId: d.barangId,
+            // === Update #076 — baris item bebas (barang NULL) dari PO. ===
+            barangId: d.barangId || '',
+            bebas: !d.barangId,
+            itemNama: d.itemNama || '',
+            itemSatuan: d.itemSatuan || '',
             kodeBarang: d.kodeBarang || '',
-            barangNama: d.namaBarang || '',
+            barangNama: d.namaBarang || d.itemNama || '',
             harga: String(d.harga ?? 0),
             qty: String(d.sisaFaktur),
             diskon: String(d.diskon ?? 0),
@@ -2018,13 +2052,25 @@ function InvoiceCreateForm() {
     setSubmitting(true);
     try {
       const details: PurchaseInvoiceDetailCreate[] = fDetail
-        .filter((r) => r.barangId)
+        // === Update #076 — baris item bebas ikut (barangId null + nama/satuan
+        // teks — posting invoice tetap berbasis nilai). ===
+        .filter((r) => r.barangId || (r.bebas && (r.itemNama || r.barangNama || '').trim()))
         .map((r) => {
           const qty = parseFloat(r.qty) || 0;
           const harga = parseFloat(r.harga) || 0;
           const diskon = parseFloat(r.diskon) || 0;
           // Task 16-c2: link per baris ke line PO (bila baris ditarik dari PO).
-          return { barangId: r.barangId, satuanId: r.satuanId || null, harga, qty, diskon: diskon || null, subTotal: qty * harga * (1 - diskon / 100), purchaseOrderDetailId: r.purchaseOrderDetailId || null };
+          return {
+            barangId: r.bebas ? null : r.barangId,
+            itemNama: r.bebas ? (r.itemNama || r.barangNama || '').trim() : null,
+            itemSatuan: r.bebas ? (r.itemSatuan || r.satuanNama || '').trim() || null : null,
+            satuanId: r.bebas ? null : r.satuanId || null,
+            harga,
+            qty,
+            diskon: diskon || null,
+            subTotal: qty * harga * (1 - diskon / 100),
+            purchaseOrderDetailId: r.purchaseOrderDetailId || null
+          };
         });
       const biaya: TransaksiBiayaCreate[] = fBiayaTambahan
         .filter((b) => b.nama)
@@ -2861,7 +2907,9 @@ function ReturCreateForm() {
           errs.detail = 'Harga invoice sumber tidak valid. Muat ulang invoice.';
           break;
         }
-        details.push({ barangId: line.barangId, purchaseInvoiceDetailId: line.id, purchaseOrderDetailId: line.purchaseOrderDetailId || null, harga, qty, subTotal: qty * harga });
+        // === Update #076 — baris item bebas dari invoice (barang NULL):
+        // barangId null + nama/satuan snapshot ikut terkirim. ===
+        details.push({ barangId: line.barangId || null, itemNama: line.itemNama || null, itemSatuan: line.itemSatuan || null, purchaseInvoiceDetailId: line.id, purchaseOrderDetailId: line.purchaseOrderDetailId || null, harga, qty, subTotal: qty * harga });
       }
       if (!errs.detail && details.length === 0) errs.detail = 'Isi qty retur pada minimal satu baris invoice.';
     }
@@ -3379,6 +3427,28 @@ function PesananTab({ supplierOptions, barangOptions, refreshKey }: { supplierOp
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
   const [cancelSubmitting, setCancelSubmitting] = useState(false);
 
+  // ── Update #076 — FINALISASI PO (DRAFT → final): PO tidak lagi
+  // auto-finalisasi saat dibuat/diedit — user memfinalisasi lewat tombol ini
+  // (POST /purchase-order/{id}/finalize; mengikuti konfigurasi persetujuan:
+  // non-aktif → langsung DIPROSES; aktif → masuk antrean approval). ──
+  const [finalizingId, setFinalizingId] = useState<string | null>(null);
+  const handleFinalize = useCallback(
+    async (id: string, noPesanan: string) => {
+      if (finalizingId) return;
+      setFinalizingId(id);
+      try {
+        const res = await api.post<PurchaseOrderResponse>(`/pembelian/purchase-order/${id}/finalize`);
+        toast.success(`PO ${res.noPesanan || noPesanan} difinalisasi${res.status === 'DIPROSES' ? ' — pesanan aktif' : res.status === 'DRAFT' ? ' — menunggu persetujuan' : ''}`);
+        fetchData();
+      } catch (e) {
+        toast.error(e instanceof ApiError ? e.detail : 'Gagal memfinalisasi pesanan');
+      } finally {
+        setFinalizingId(null);
+      }
+    },
+    [finalizingId, fetchData]
+  );
+
   const handleCancel = useCallback(
     async (reason?: string) => {
       if (!cancelTarget) return;
@@ -3573,17 +3643,27 @@ function PesananTab({ supplierOptions, barangOptions, refreshKey }: { supplierOp
                                 className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
                                 onClick={() =>
                                   openFormTab({
-                                    title: `${canEditOrder(d.status) ? 'Edit' : 'Detail'} ${d.noPesanan}`,
+                                    title: `${canEditOrder(d.status, 'purchase') ? 'Edit' : 'Detail'} ${d.noPesanan}`,
                                     module: 'purchasing',
                                     subPage: 'pesanan',
                                     formKey: 'pesanan-pembelian-edit',
                                     formProps: { id: d.id }
                                   })
                                 }
-                                title={canEditOrder(d.status) ? 'Edit' : 'Detail'}>
-                                {canEditOrder(d.status) ? <Pencil className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
+                                title={canEditOrder(d.status, 'purchase') ? 'Edit' : 'Detail'}>
+                                {canEditOrder(d.status, 'purchase') ? <Pencil className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
                               </Button>
                             }
+                            {/* === Update #076 — FINALISASI PO: tampil untuk PO
+                                DRAFT (PO tidak lagi auto-finalisasi saat dibuat/
+                                diedit — user memfinalisasi sendiri; persetujuan
+                                aktif → masuk antrean persetujuan). === */}
+                            {d.status === 'DRAFT' && (
+                              <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs text-emerald-600 hover:text-emerald-700" disabled={finalizingId === d.id} onClick={() => void handleFinalize(d.id, d.noPesanan)} title="Finalisasi PO (DRAFT → pesanan aktif; bila persetujuan diaktifkan → masuk antrean persetujuan)">
+                                {finalizingId === d.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                                Finalisasi
+                              </Button>
+                            )}
                             {d.status !== 'DIBATALKAN' && (
                               <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive hover:text-destructive" onClick={() => setCancelTarget(d.id)}>
                                 Batal

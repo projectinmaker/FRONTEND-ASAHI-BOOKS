@@ -13,8 +13,9 @@ export function invoiceSaveMismatches(requested: PurchaseInvoiceCreate | Purchas
   if ('invoiceType' in requested && (requested.invoiceType || null) !== (saved.invoiceType || null)) issues.push('Tipe Invoice');
   if ('details' in requested) {
     // Match a multiset: response order is not guaranteed, and the same item may have multiple units.
-    const signature = (lines: {barangId: string; satuanId?: string | null; qty: number; harga: number}[]) =>
-      JSON.stringify(lines.map(line => JSON.stringify([line.barangId, line.satuanId || null, Number(line.qty), Number(line.harga)])).sort());
+    // Update #076 — barangId kini opsional (baris item bebas); itemNama masuk
+    // signature supaya perubahan nama baris bebas terdeteksi sebagai detail change.
+    const signature = (lines: { barangId?: string | null; itemNama?: string | null; satuanId?: string | null; qty: number; harga: number }[]) => JSON.stringify(lines.map((line) => JSON.stringify([line.barangId || null, line.itemNama || null, line.satuanId || null, Number(line.qty), Number(line.harga)])).sort());
     if (signature(requested.details) !== signature(saved.details)) issues.push('Detail barang / satuan');
   }
   return issues;

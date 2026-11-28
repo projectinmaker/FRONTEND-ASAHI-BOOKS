@@ -69,6 +69,16 @@ export interface PembelianData {
   ppnApplicable?: boolean;
   pph23Applicable?: boolean;
   pph23?: number;
+  // === Update #076 — total TERSIMPAN dari backend (subTotal/totalDiskon/
+  // totalPpn/totalPph23/totalBiayaTambahan/grandTotal) supaya cetakan
+  // selalu sama persis dengan angka tersimpan — total_pph23 kini akurat
+  // menghitung PPh23 PER ITEM (Opsi 1); hitung ulang hanya fallback. ===
+  subTotal?: number;
+  totalDiskon?: number;
+  totalPpn?: number;
+  totalPph23?: number;
+  totalBiayaTambahan?: number;
+  grandTotal?: number;
 }
 
 export interface PenerimaanData {
@@ -217,17 +227,27 @@ function PODetailTableWithPrice({ detail, currency }: { detail: PembelianDetailR
 // posisinya dikembalikan ke blok footer kiri template (seperti sebelumnya),
 // tetap menyebut TOTAL (hanya IDR).
 
-function POSummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, currency, ppnApplicable = true, pph23Applicable = false, pph23 = 0 }: { detail: PembelianDetailRow[]; diskonGlobal: number; ppn: number; biayaTambahan: BiayaTambahan[]; currency?: string | null; ppnApplicable?: boolean; pph23Applicable?: boolean; pph23?: number }) {
+function POSummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, currency, ppnApplicable = true, pph23Applicable = false, pph23 = 0, subTotalStored, totalDiskonStored, totalPpnStored, totalPph23Stored, totalBiayaStored, grandTotalStored }: { detail: PembelianDetailRow[]; diskonGlobal: number; ppn: number; biayaTambahan: BiayaTambahan[]; currency?: string | null; ppnApplicable?: boolean; pph23Applicable?: boolean; pph23?: number; subTotalStored?: number; totalDiskonStored?: number; totalPpnStored?: number; totalPph23Stored?: number; totalBiayaStored?: number; grandTotalStored?: number }) {
   // Update #002: subTotal memperhitungkan diskon per baris — konsisten dengan
   // kolom "Total Harga" di tabel detail dan perhitungan server.
-  const subTotal = detail.reduce((s, r) => s + r.qty * r.harga * (1 - (r.diskon || 0) / 100), 0);
-  const diskonAmt = diskonGlobal ? (subTotal * diskonGlobal) / 100 : 0;
-  const afterDiskon = subTotal - diskonAmt;
-  // Update ASAHI: PPN hanya bila dipilih; PPh23 (jika dipilih) memotong total.
-  const ppnAmt = ppnApplicable && ppn ? (afterDiskon * ppn) / 100 : 0;
-  const pph23Amt = pph23Applicable && pph23 ? (afterDiskon * pph23) / 100 : 0;
-  const biayaLain = biayaTambahan.reduce((s, b) => s + b.jumlah, 0);
-  const grandTotal = afterDiskon + ppnAmt + biayaLain - pph23Amt;
+  // === Update #076 — total TERSIMPAN diutamakan (paritas SummaryTable
+  // invoice #053): total_pph23 backend kini akurat menghitung PPh23 PER ITEM
+  // (Opsi 1 — baris ber-flag memakai tarifnya sendiri); hitung ulang hanya
+  // fallback bila nilai tersimpan tidak tersedia. ===
+  const subTotalCalc = detail.reduce((s, r) => s + r.qty * r.harga * (1 - (r.diskon || 0) / 100), 0);
+  const diskonAmtCalc = diskonGlobal ? (subTotalCalc * diskonGlobal) / 100 : 0;
+  const afterDiskonCalc = subTotalCalc - diskonAmtCalc;
+  const ppnAmtCalc = ppnApplicable && ppn ? (afterDiskonCalc * ppn) / 100 : 0;
+  const pph23AmtCalc = pph23Applicable && pph23 ? (afterDiskonCalc * pph23) / 100 : 0;
+  const biayaLainCalc = biayaTambahan.reduce((s, b) => s + b.jumlah, 0);
+  const grandTotalCalc = afterDiskonCalc + ppnAmtCalc + biayaLainCalc - pph23AmtCalc;
+  // Nilai final: tersimpan > hitung ulang.
+  const subTotal = subTotalStored ?? subTotalCalc;
+  const diskonAmt = totalDiskonStored ?? diskonAmtCalc;
+  const ppnAmt = totalPpnStored ?? ppnAmtCalc;
+  const pph23Amt = totalPph23Stored ?? pph23AmtCalc;
+  const biayaLain = totalBiayaStored ?? biayaLainCalc;
+  const grandTotal = grandTotalStored ?? grandTotalCalc;
 
   return (
     <table style={tableStyle}>
@@ -246,9 +266,11 @@ function POSummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, currency, pp
             <td style={{ ...cellStyle, textAlign: 'right' }}>{money(ppnAmt, currency)}</td>
           </tr>
         )}
-        {pph23Applicable && (
+        {/* === Update #076 — baris PPh23 tampil bila tarif dokumen aktif ATAU
+            total PPh23 tersimpan > 0 (PPh23 PER ITEM aktif tanpa tarif dokumen). === */}
+        {(pph23Applicable || pph23Amt > 0) && (
           <tr>
-            <td style={cellStyle}>PPh23 ({pph23 || 0}%)</td>
+            <td style={cellStyle}>PPh23{pph23Applicable ? ` (${pph23 || 0}%)` : ''}</td>
             <td style={{ ...cellStyle, textAlign: 'right' }}>- {money(pph23Amt, currency)}</td>
           </tr>
         )}
@@ -594,7 +616,7 @@ export function PembelianPDFTemplate({ data }: { data: PembelianData }) {
 
         {/* Right: Summary (mata uang mengikuti pilihan saat input PO) */}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-          <POSummaryTable detail={data.detail} diskonGlobal={data.diskonGlobal} ppn={data.ppn} biayaTambahan={data.biayaTambahan} currency={data.mataUang} ppnApplicable={data.ppnApplicable ?? true} pph23Applicable={data.pph23Applicable ?? false} pph23={data.pph23 ?? 0} />
+          <POSummaryTable detail={data.detail} diskonGlobal={data.diskonGlobal} ppn={data.ppn} biayaTambahan={data.biayaTambahan} currency={data.mataUang} ppnApplicable={data.ppnApplicable ?? true} pph23Applicable={data.pph23Applicable ?? false} pph23={data.pph23 ?? 0} subTotalStored={data.subTotal} totalDiskonStored={data.totalDiskon} totalPpnStored={data.totalPpn} totalPph23Stored={data.totalPph23} totalBiayaStored={data.totalBiayaTambahan} grandTotalStored={data.grandTotal} />
         </div>
       </div>
 

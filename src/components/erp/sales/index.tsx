@@ -148,6 +148,14 @@ interface FormDetailRow {
   bebas?: boolean;
   itemNama?: string;
   itemSatuan?: string;
+  // === Update #076 — PARSIAL ITEM DO dari 1 SO: baris hasil tarikan SO bisa
+  // DIPILIH (checkbox; false = tidak ikut DO ini — mis. 5 item SO, kirim 2
+  // dulu, sisanya DO berikutnya) dan QTY-nya bisa dikurangi (1..qtySisa).
+  // include default true; qtyPesanan/qtyTerkirim/qtySisa = info dari SO. ===
+  include?: boolean;
+  qtyPesanan?: number;
+  qtyTerkirim?: number;
+  qtySisa?: number;
   // === Update #042 — field `dp` per-baris DIHAPUS: nilai yang ditagih
   // dikendalikan header DP/Pelunasan (dpPelunasan) — didistribusikan
   // proporsional otomatis oleh backend (subTotal baris = porsi). ===
@@ -511,6 +519,20 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
   // Sales Order (salesOrderDetailId) ATAU seluruh tabel dikunci via prop
   // locked (SO terpilih) — tidak bisa diedit/dihapus; data mengikuti SO. ===
   const rowLocked = useCallback((r: FormDetailRow) => locked || !!r.salesOrderDetailId, [locked]);
+  // === Update #076 — PARSIAL ITEM DO: saat menarik data dari SO (locked),
+  // tiap baris diberi CHECKBOX pilihan (include). Baris yang di-uncheck
+  // TIDAK ikut DO ini — sisanya bisa dibuat DO berikutnya dari SO sama. ===
+  const toggleInclude = useCallback(
+    (id: string) => {
+      setRows((prev) => prev.map((r) => (r.id === id ? { ...r, include: r.include === false ? true : false } : r)));
+    },
+    [setRows]
+  );
+  const includedCount = rows.filter((r) => r.include !== false).length;
+  const allIncluded = rows.length > 0 && includedCount === rows.length;
+  const toggleIncludeAll = useCallback(() => {
+    setRows((prev) => prev.map((r) => ({ ...r, include: allIncluded ? false : true })));
+  }, [setRows, allIncluded]);
   // Update #007: terapkan barang ke baris — dipakai manual pick DAN quick-add.
   // satuanNamaOverride: nama satuan dari response create barang (satuan bisa
   // baru dibuat via nested quick-add, belum ada di satuanOptions host).
@@ -545,6 +567,14 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
             const found = satuanOptions.find((s) => s.id === value);
             return { ...r, satuanId: value, satuanNama: found?.nama || '' };
           }
+          // === Update #076 — qty baris SO (parsial item): clamp ke batas
+          // 1..sisa kirim agar tidak over-delivery (backend juga memvalidasi). ===
+          if (field === 'qty' && r.salesOrderDetailId && typeof r.qtySisa === 'number' && r.qtySisa > 0) {
+            const parsed = Number(value);
+            if (Number.isFinite(parsed) && parsed > r.qtySisa) {
+              return { ...r, qty: String(r.qtySisa) };
+            }
+          }
           return { ...r, [field]: value };
         })
       );
@@ -554,9 +584,11 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
 
   // === Update #066 — Total Qty & Total Nominal footer form DO (Update #004
   // yang dulu menyembunyikan total dikembalikan, kini dengan nominal:
-  // nominal baris = harga × qty × (1 − diskon %); baris tanpa harga = 0). ===
-  const totalQty = rows.reduce((s, r) => s + (parseFloat(r.qty) || 0), 0);
-  const totalNominal = rows.reduce((s, r) => s + (doLineNominal(r.harga, r.qty, r.diskon) ?? 0), 0);
+  // nominal baris = harga × qty × (1 − diskon %); baris tanpa harga = 0).
+  // Update #076 — parsial item: hanya hitung baris TERPILIH. ===
+  const includedRows = rows.filter((r) => r.include !== false);
+  const totalQty = includedRows.reduce((s, r) => s + (parseFloat(r.qty) || 0), 0);
+  const totalNominal = includedRows.reduce((s, r) => s + (doLineNominal(r.harga, r.qty, r.diskon) ?? 0), 0);
 
   return (
     <div className="space-y-3">
@@ -564,6 +596,14 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/50">
+              {/* === Update #076 — kolom pilihan (parsial item DO): tampil
+                  hanya saat menarik data dari SO — centang item yang ikut
+                  DO ini; sisanya dibuat DO berikutnya. === */}
+              {locked && (
+                <TableHead className="w-[44px]">
+                  <Checkbox aria-label="Pilih semua item" checked={allIncluded} onCheckedChange={() => toggleIncludeAll()} title="Centang / kosongkan semua item (item kosong tidak ikut DO ini)" />
+                </TableHead>
+              )}
               <TableHead className="w-[100px]">Kode Barang</TableHead>
               <TableHead className="min-w-[200px]">Nama Barang</TableHead>
               <TableHead className="w-[80px] text-right">Qty</TableHead>
@@ -579,8 +619,15 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
             {rows.map((row) => {
               // === Update #066 — Harga (snapshot line SO) & Nominal baris. ===
               const hargaNum = parseDoHarga(row.harga);
+              const rowIncluded = row.include !== false;
               return (
-                <TableRow key={row.id}>
+                <TableRow key={row.id} className={!rowIncluded ? 'opacity-50' : undefined}>
+                  {/* === Update #076 — checkbox pilih item (parsial DO) === */}
+                  {locked && (
+                    <TableCell>
+                      <Checkbox aria-label={`Pilih item ${row.barangNama || row.itemNama || row.kodeBarang || ''}`} checked={rowIncluded} onCheckedChange={() => toggleInclude(row.id)} title={rowIncluded ? 'Uncheck untuk TIDAK mengirim item ini di DO sekaran (bisa dibuat DO berikutnya)' : 'Centang untuk mengirim item ini di DO ini'} />
+                    </TableCell>
+                  )}
                   <TableCell className="font-mono text-xs">
                     {/* Update #041 — baris item bebas (SO manufaktur/jasa/custom). */}
                     {row.bebas ? <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600">item bebas</span> : row.kodeBarang || '-'}
@@ -612,7 +659,17 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
                     )}
                   </TableCell>
                   <TableCell>
-                    <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={1} step={1} aria-invalid={(row.bebas || !!row.barangId) && (!Number.isInteger(Number(row.qty)) || Number(row.qty) < 1)} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} disabled={rowLocked(row)} />
+                    {/* === Update #076 — PARSIAL ITEM: qty baris SO jadi EDITABLE
+                        (kirim sebagian dari sisa kirim; dibatasi 1..qtySisa —
+                        over-delivery tetap divalidasi backend). Baris manual
+                        seperti biasa; barang/satuan tetap terkunci mengikuti SO. === */}
+                    <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={1} step={1} max={row.salesOrderDetailId && typeof row.qtySisa === 'number' && row.qtySisa > 0 ? row.qtySisa : undefined} aria-invalid={(row.bebas || !!row.barangId) && (!Number.isInteger(Number(row.qty)) || Number(row.qty) < 1 || (row.salesOrderDetailId !== undefined && typeof row.qtySisa === 'number' && row.qtySisa > 0 && Number(row.qty) > row.qtySisa))} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} disabled={locked && !row.salesOrderDetailId} title={row.salesOrderDetailId && typeof row.qtySisa === 'number' ? `Qty pesanan: ${row.qtyPesanan ?? '-'} · Sudah terkirim: ${row.qtyTerkirim ?? 0} · Sisa kirim: ${row.qtySisa}` : undefined} />
+                    {/* === Update #076 — info sisa kirim per baris SO. === */}
+                    {row.salesOrderDetailId && typeof row.qtySisa === 'number' && (
+                      <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground" title={`Qty pesanan: ${row.qtyPesanan ?? '-'} · Sudah terkirim: ${row.qtyTerkirim ?? 0}`}>
+                        sisa {row.qtySisa}
+                      </p>
+                    )}
                   </TableCell>
                   <TableCell>
                     {/* Update #041 — baris item bebas: satuan teks bebas (bukan dropdown master). */}
@@ -651,7 +708,7 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
             })}
             {rows.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} className="h-16 text-center text-muted-foreground">
+                <TableCell colSpan={locked ? 8 : 7} className="h-16 text-center text-muted-foreground">
                   Belum ada item. Klik "+ Tambah Baris" untuk menambahkan.
                 </TableCell>
               </TableRow>
@@ -659,8 +716,14 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
           </TableBody>
         </Table>
       </div>
-      {/* === Update #066 — footer Total Qty & Total Nominal baris DO. === */}
+      {/* === Update #066 — footer Total Qty & Total Nominal baris DO.
+          Update #076 — parsial item: tampilkan jumlah baris terpilih. === */}
       <div className="flex flex-wrap items-center justify-end gap-x-6 gap-y-1 text-xs">
+        {locked && rows.length > 0 && (
+          <span className="text-muted-foreground">
+            Item terpilih: <span className="font-mono font-semibold text-foreground">{includedCount}</span>/{rows.length}
+          </span>
+        )}
         <span className="text-muted-foreground">
           Total Qty: <span className="font-mono font-semibold text-foreground">{formatQtyTampil(totalQty)}</span>
         </span>
@@ -1052,6 +1115,10 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
       if (sisa.alamatPengiriman) setFAlamatPengiriman(sisa.alamatPengiriman);
       // Update #041 — semua baris dengan sisa kirim ikut (barang master &
       // item bebas — manufaktur/custom).
+      // Update #076 — PARSIAL ITEM: baris dimuat lengkap dengan info SO
+      // (pesanan/terkirim/sisa) + flag include=true; user bisa UNCHECK
+      // item yang belum siap & menurunkan qty per baris (1..sisa) sebelum
+      // submit — sisanya bisa dibuat DO berikutnya dari SO yang sama.
       const rows = (sisa.details || []).filter((d) => Number(d.sisaKirim) > 0);
       if (rows.length === 0) {
         toast.info('Semua baris SO sudah terkirim sepenuhnya', { description: 'Tidak ada sisa qty yang perlu dikirim untuk SO ini.' });
@@ -1073,7 +1140,12 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
           // Update #041 — baris item bebas (nama + satuan teks).
           bebas: !d.barangId,
           itemNama: d.itemNama || '',
-          itemSatuan: d.itemSatuan || ''
+          itemSatuan: d.itemSatuan || '',
+          // === Update #076 — parsial item: default semua terpilih + info SO. ===
+          include: true,
+          qtyPesanan: Number(d.qtyPesanan ?? 0),
+          qtyTerkirim: Number(d.qtyTerkirim ?? 0),
+          qtySisa: Number(d.sisaKirim ?? 0)
         }))
       );
     } catch {
@@ -1101,13 +1173,29 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
     if (!fSalesOrderId) errs.salesOrderId = 'Sales Order wajib diisi';
     if (!fPelangganId) errs.pelangganId = 'Pelanggan wajib diisi';
     if (!fTanggal) errs.tanggal = 'Tanggal wajib diisi';
+    // === Update #076 — PARSIAL ITEM: hanya baris TERPILIH (include !== false)
+    // yang ikut DO ini; sisa baris bisa dibuat DO berikutnya dari SO sama. ===
+    const includedRows = fDetail.filter((r) => r.include !== false);
+    if (includedRows.length === 0) {
+      errs.detail = 'Pilih minimal satu item untuk dikirim — uncheck item yang belum siap, lalu buat DO untuk sisanya nanti';
+    }
+    // === Update #076 — validasi qty parsial per baris SO (1..sisa kirim). ===
+    for (const r of includedRows) {
+      if (r.salesOrderDetailId && typeof r.qtySisa === 'number' && r.qtySisa > 0) {
+        const q = Number(r.qty);
+        if (!Number.isInteger(q) || q < 1 || q > r.qtySisa) {
+          errs.detail = `Qty untuk "${r.barangNama || r.itemNama || r.kodeBarang || 'item'}" harus antara 1 dan sisa kirim (${r.qtySisa})`;
+          break;
+        }
+      }
+    }
     // === Update #066 — gudang wajib HANYA bila ada baris barang master (baris
     // yang menggerakkan stok saat finish); DO yang seluruh barisnya item
     // bebas (jasa/manufaktur/custom) boleh tanpa gudang — paritas aturan
-    // validasi backend. ===
-    if (!fGudangId && fDetail.some((r) => !r.bebas && !!r.barangId)) errs.gudangId = 'Gudang wajib diisi untuk pengiriman yang memuat barang master';
-    const detailError = stockLineError(fDetail);
-    if (detailError) errs.detail = detailError;
+    // validasi backend. Update #076: hanya hitung baris terpilih. ===
+    if (!fGudangId && includedRows.some((r) => !r.bebas && !!r.barangId)) errs.gudangId = 'Gudang wajib diisi untuk pengiriman yang memuat barang master';
+    const detailError = stockLineError(includedRows);
+    if (detailError && !errs.detail) errs.detail = detailError;
     if (Object.keys(errs).length) {
       setFormErrors(errs);
       // === Update #050 — navigasi otomatis ke field wajib yang terlewat
@@ -1120,7 +1208,7 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
     setFormErrors({});
     setSubmitting(true);
     try {
-      const details: PengirimanBarangDetailCreate[] = fDetail
+      const details: PengirimanBarangDetailCreate[] = includedRows
         // Update #041 — baris ITEM BEBAS ikut tersimpan (barangId null +
         // itemNama/itemSatuan; tanpa stok/HPP — murni baris surat jalan).
         .filter((r) => r.barangId || (r.bebas && (r.itemNama || '').trim()))
@@ -1159,8 +1247,9 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
   }, [fSalesOrderId, fPelangganId, fGudangId, fTanggal, fAlamatPengiriman, fKeterangan, fDetail, subPage, activeTabId, closeTab, refreshListTab, handleStockError]);
 
   // === Update #066 — status "gudang wajib": ada baris barang master (stok)?
-  // Dipakai label */placeholder/tombol simpan form DO. ===
-  const gudangWajib = fDetail.some((r) => !r.bebas && !!r.barangId);
+  // Dipakai label */placeholder/tombol simpan form DO.
+  // Update #076 — hanya hitung baris TERPILIH (parsial item). ===
+  const gudangWajib = fDetail.some((r) => r.include !== false && !r.bebas && !!r.barangId);
 
   if (ddLoading) {
     return (
@@ -1268,7 +1357,7 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
               onSatuanCreated={(s) => setSatuanOptions((prev) => (prev.some((row) => row.id === s.id) ? prev : [...prev, s]))}
             />
             <p className="text-[11px] text-muted-foreground">
-              Baris bertanda <span className="inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium bg-emerald-50 text-emerald-700 border-emerald-200">SO</span> otomatis ter-link ke line Sales Order — validasi over-delivery aktif. Baris <span className="text-amber-600">item bebas</span> (manufaktur/jasa/custom) ikut tercetak di surat jalan tanpa menggerakkan stok. Pilih ulang SO untuk memuat ulang barisnya.
+              Baris bertanda <span className="inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium bg-emerald-50 text-emerald-700 border-emerald-200">SO</span> otomatis ter-link ke line Sales Order — validasi over-delivery aktif. Baris <span className="text-amber-600">item bebas</span> (manufaktur/jasa/custom) ikut tercetak di surat jalan tanpa menggerakkan stok. Pilih ulang SO untuk memuat ulang barisnya. <span className="font-medium text-foreground">Parsial:</span> uncheck item yang belum siap atau kurangi qty-nya — sisa item bisa dibuat DO berikutnya dari SO yang sama.
             </p>
             {formErrors.detail && <p className="text-xs text-destructive mt-1">{formErrors.detail}</p>}
           </div>

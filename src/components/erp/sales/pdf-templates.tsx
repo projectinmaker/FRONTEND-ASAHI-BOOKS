@@ -496,28 +496,34 @@ export function PengirimanPDFTemplate({ data }: { data: PengirimanData }) {
       {/* ── Signatures ── */}
       {/* Update #004: tiga pihak — Disiapkan Oleh, Dikirim Oleh, Diterima Oleh.
           Tiap blok: judul, space tanda tangan (tanpa garis kotak), lalu Tgl,
-          lalu Nama Lengkap di bawahnya (sesuai catatan user). */}
-      <div className="grid grid-cols-3 gap-6 mt-10" style={{ textAlign: 'center' }}>
-        <div>
-          <div style={{ fontWeight: 'bold' }}>Disiapkan Oleh</div>
-          {/* space tanda tangan */}
-          <div style={{ marginTop: '8px', height: '70px' }} />
-          {/* tanggal di bawah space */}
-          <div>Tgl. ____________</div>
-          {/* nama lengkap di bawah tanggal */}
-          <div style={{ marginTop: '2px' }}>Nama Lengkap</div>
-        </div>
-        <div>
-          <div style={{ fontWeight: 'bold' }}>Dikirim Oleh</div>
-          <div style={{ marginTop: '8px', height: '70px' }} />
-          <div>Tgl. ____________</div>
-          <div style={{ marginTop: '2px' }}>Nama Lengkap</div>
-        </div>
-        <div>
-          <div style={{ fontWeight: 'bold' }}>Diterima Oleh</div>
-          <div style={{ marginTop: '8px', height: '70px' }} />
-          <div>Tgl. ____________</div>
-          <div style={{ marginTop: '2px' }}>Nama Lengkap</div>
+          lalu Nama Lengkap di bawahnya (sesuai catatan user).
+          Update #076: blok Disiapkan & Dikirim DI DEKATKAN jaraknya (grup
+          kiri, gap kecil); Diterima tetap terpisah di sisi kanan. */}
+      <div className="mt-10" style={{ textAlign: 'center' }}>
+        <div className="flex justify-between">
+          <div className="flex" style={{ gap: '32px' }}>
+            <div>
+              <div style={{ fontWeight: 'bold' }}>Disiapkan Oleh</div>
+              {/* space tanda tangan */}
+              <div style={{ marginTop: '8px', height: '70px' }} />
+              {/* tanggal di bawah space */}
+              <div>Tgl. ____________</div>
+              {/* nama lengkap di bawah tanggal */}
+              <div style={{ marginTop: '2px' }}>Nama Lengkap</div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 'bold' }}>Dikirim Oleh</div>
+              <div style={{ marginTop: '8px', height: '70px' }} />
+              <div>Tgl. ____________</div>
+              <div style={{ marginTop: '2px' }}>Nama Lengkap</div>
+            </div>
+          </div>
+          <div>
+            <div style={{ fontWeight: 'bold' }}>Diterima Oleh</div>
+            <div style={{ marginTop: '8px', height: '70px' }} />
+            <div>Tgl. ____________</div>
+            <div style={{ marginTop: '2px' }}>Nama Lengkap</div>
+          </div>
         </div>
       </div>
     </div>

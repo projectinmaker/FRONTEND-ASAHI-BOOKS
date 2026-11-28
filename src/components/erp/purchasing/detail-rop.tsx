@@ -453,7 +453,13 @@ export function DetailRopTab({ supplierOptions, refreshKey }: { supplierOptions:
   }, [search]);
 
   // ── Seleksi item (hanya baris dengan sisa > 0 yang bisa dicentang) ──
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // === Update #076 — SELEKSI KINI SNAPSHOT MAP (id → row), bukan Set yang
+  // dipangkas terhadap tampilan filter aktif. Perbaikan perilaku lama:
+  // pilih item di filter 2026/001 → ganti filter 2026/002 → pilihan lama
+  // HILANG diam-diam (dipangkas "karena tidak tampil"). Sekarang pilihan
+  // dari SEMUA filter tetap terjabin; pembersihan hanya untuk baris yang
+  // benar-benar sudah tidak layak (sisa ≤ 0 pada data terbaru). ===
+  const [selectedMap, setSelectedMap] = useState<Map<string, RopItemBelanjaRow>>(new Map());
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -466,12 +472,20 @@ export function DetailRopTab({ supplierOptions, refreshKey }: { supplierOptions:
       if (needPurchaseOnly) params.set('need_purchase', 'true');
       const res = await api.get<RopItemBelanjaRow[]>(`/pembelian/rop-item?${params}`);
       setRows(res);
-      // Seleksi dibersihkan dari baris yang sudah tidak tampil / tidak layak.
-      setSelected((prev) => {
+      // Update #076 — pilihan LINTAS FILTER tetap terjabin; hanya baris
+      // yang tidak layak lagi (sisa ≤ 0, terlihat pada data terbaru) yang
+      // dibersihkan dari snapshot. Baris di luar filter aktif TIDAK disentuh.
+      setSelectedMap((prev) => {
         if (prev.size === 0) return prev;
-        const visible = new Set(res.filter((r) => num(r.sisa) > 0).map((r) => r.id));
-        const next = new Set([...prev].filter((id) => visible.has(id)));
-        return next.size === prev.size ? prev : next;
+        let changed = false;
+        const next = new Map(prev);
+        for (const r of res) {
+          if (next.has(r.id) && num(r.sisa) <= 0) {
+            next.delete(r.id);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
       });
     } catch (e) {
       setError(e instanceof ApiError ? e.detail : 'Gagal memuat data Detail ROP');
@@ -486,28 +500,32 @@ export function DetailRopTab({ supplierOptions, refreshKey }: { supplierOptions:
 
   const toggleSelect = (row: RopItemBelanjaRow) => {
     if (num(row.sisa) <= 0) return;
-    setSelected((prev) => {
-      const next = new Set(prev);
+    setSelectedMap((prev) => {
+      const next = new Map(prev);
       if (next.has(row.id)) next.delete(row.id);
-      else next.add(row.id);
+      else next.set(row.id, row);
       return next;
     });
   };
 
   const selectableRows = useMemo(() => rows.filter((r) => num(r.sisa) > 0), [rows]);
-  const allVisibleSelected = selectableRows.length > 0 && selectableRows.every((r) => selected.has(r.id));
+  const allVisibleSelected = selectableRows.length > 0 && selectableRows.every((r) => selectedMap.has(r.id));
+  // Update #076 — "Select all" hanya memengaruhi baris yang SEDANG TERLIHAT;
+  // pilihan dari filter lain tetap tersimpan di snapshot.
   const toggleSelectAll = () => {
-    setSelected((prev) => {
+    setSelectedMap((prev) => {
+      const next = new Map(prev);
       if (allVisibleSelected) {
-        const next = new Set(prev);
         selectableRows.forEach((r) => next.delete(r.id));
-        return next;
+      } else {
+        selectableRows.forEach((r) => next.set(r.id, r));
       }
-      return new Set([...prev, ...selectableRows.map((r) => r.id)]);
+      return next;
     });
   };
 
-  const selectedRows = useMemo(() => selectableRows.filter((r) => selected.has(r.id)), [selectableRows, selected]);
+  // Update #076 — selectedRows = SEMUA pilihan (lintas filter), dari snapshot.
+  const selectedRows = useMemo(() => [...selectedMap.values()], [selectedMap]);
 
   // ── Ringkasan ──
   const summary = useMemo(() => {
@@ -600,7 +618,7 @@ export function DetailRopTab({ supplierOptions, refreshKey }: { supplierOptions:
         description: `${selectedRows.length} baris dari ${rops.length} ROP (${rops.join(', ')})${autoDesc}. Status DRAFT — koreksi harga/detail di menu Pesanan sebelum difinalisasi.`
       });
       setDialogOpen(false);
-      setSelected(new Set());
+      setSelectedMap(new Map());
       fetchData();
       refreshListTab('purchasing', 'pesanan');
       // Langsung buka form PO draft untuk koreksi (harga dsb.).
@@ -751,7 +769,7 @@ export function DetailRopTab({ supplierOptions, refreshKey }: { supplierOptions:
                     <TableBody>
                       {rows.map((row) => {
                         const selectable = num(row.sisa) > 0;
-                        const isSelected = selected.has(row.id);
+                        const isSelected = selectedMap.has(row.id);
                         return (
                           <TableRow key={row.id} className={isSelected ? 'bg-orange-50/60' : selectable ? 'cursor-pointer' : 'opacity-75'} onClick={() => selectable && toggleSelect(row)}>
                             <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>

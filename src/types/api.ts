@@ -1362,9 +1362,13 @@ export interface PengirimanSisaResponse {
 
 export interface PurchaseOrderSisaDetail {
   purchaseOrderDetailId: string;
-  barangId: string;
+  /** Update #076 — barangId kini opsional (baris item bebas dari PO). */
+  barangId?: string | null;
   kodeBarang: string;
   namaBarang: string;
+  /** Update #076 — nama/satuan snapshot baris item bebas (barang NULL). */
+  itemNama?: string | null;
+  itemSatuan?: string | null;
   satuanId?: string | null;
   satuanNama?: string | null;
   qtyPesanan: number;
@@ -1374,6 +1378,9 @@ export interface PurchaseOrderSisaDetail {
   sisaFaktur: number;
   harga: number;
   diskon: number;
+  /** Update #076 — tarif PPh23 per baris PO (info baris sumber). */
+  pph23Applicable?: boolean;
+  pph23?: number;
 }
 
 export interface PurchaseOrderSisaResponse {
@@ -2125,7 +2132,11 @@ export interface SalesOrderMini {
 
 export interface PurchaseOrderDetailCreate {
   satuanId?: string | null;
-  barangId: string;
+  // === Update #076 — barangId OPSIONAL (item bebas, mirror #032 SO):
+  // null + itemNama terisi → baris teks bebas (jasa/item di luar master). ===
+  barangId?: string | null;
+  itemNama?: string | null;
+  itemSatuan?: string | null;
   harga: number;
   qty: number;
   diskon?: number | null;
@@ -2136,6 +2147,10 @@ export interface PurchaseOrderDetailCreate {
   // === Update #037 — jejak baris ROP sumber (alur Detail ROP → PO draft).
   //  Round-trip dari/ke backend supaya link tidak lepas saat PO di-edit. ===
   ropItemId?: string | null;
+  // === Update #076 — PPh23 PER ITEM (Opsi 1): baris ber-flag kena PPh23
+  //  dengan tarif barisnya; baris lain mengikuti tarif dokumen (bila aktif). ===
+  pph23Applicable?: boolean;
+  pph23?: number;
 }
 
 export interface PurchaseOrderDetailResponse extends PurchaseOrderDetailCreate {
@@ -2270,7 +2285,10 @@ export interface PurchaseOrderResponse {
 
 export interface PurchaseInvoiceDetailCreate {
   satuanId?: string | null;
-  barangId: string;
+  // === Update #076 — barangId OPSIONAL (item bebas dari baris PO bebas): ===
+  barangId?: string | null;
+  itemNama?: string | null;
+  itemSatuan?: string | null;
   harga: number;
   qty: number;
   diskon?: number | null;
@@ -2365,7 +2383,10 @@ export interface PurchaseInvoiceResponse {
 }
 
 export interface PurchaseReturDetailCreate {
-  barangId: string;
+  // === Update #076 — barangId OPSIONAL (item bebas dari invoice/PO bebas). ===
+  barangId?: string | null;
+  itemNama?: string | null;
+  itemSatuan?: string | null;
   harga: number;
   qty: number;
   subTotal: number;
@@ -2439,9 +2460,13 @@ export interface PurchaseReturResponse {
 }
 
 export interface PenerimaanBarangDetailCreate {
-  barangId: string;
+  // === Update #076 — barangId & satuanId OPSIONAL (item bebas dari baris PO
+  // bebas — barang NULL tidak menggerakkan stok saat finalisasi). ===
+  barangId?: string | null;
+  itemNama?: string | null;
+  itemSatuan?: string | null;
   qty: number;
-  satuanId: string;
+  satuanId?: string | null;
   hargaPerolehan?: number | null;
   tanggalKedaluwarsa?: string | null;
   // === Phase 5 — source-line trace (optional, kalau di-set dari PO line) ===
@@ -4032,6 +4057,41 @@ export interface ImportResult {
   sukses: number;
   gagal: number;
   errors: ImportRowError[];
+}
+
+/** === Update #076 — hasil parse import (tanpa persist) + baris siap masuk form. === */
+export interface ParsedImportResultError {
+  baris: number;
+  pesan: string;
+}
+
+/** Baris item ROP hasil parse import (form ROP — kolom ID PART/DESCRIPTION/MATERIAL/QTY). */
+export interface RopItemParsedRow {
+  idPart: string;
+  description: string;
+  material?: string | null;
+  qty: number;
+}
+
+export interface RopItemParseResult extends ImportResult {
+  rows: RopItemParsedRow[];
+}
+
+/** Baris detail barang PO hasil parse import (form PO — kolom Barang/Satuan/QTY/Harga). */
+export interface PoDetailParsedRow {
+  barangId?: string | null;
+  kodeBarang?: string | null;
+  namaBarang?: string | null;
+  itemNama?: string | null;
+  itemSatuan?: string | null;
+  satuanId?: string | null;
+  satuanNama?: string | null;
+  qty: number;
+  harga: number;
+}
+
+export interface PoDetailParseResult extends ImportResult {
+  rows: PoDetailParsedRow[];
 }
 
 // ── Stok Rekonsiliasi (Tahap 4) ─────────────────────────────────────────

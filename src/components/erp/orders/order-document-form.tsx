@@ -2,8 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { FileText, Loader2, Package, Plus, Trash2, Type, Unlink } from 'lucide-react';
+import { FileText, Loader2, Package, Plus, Trash2, Type, Unlink, Upload, FileSpreadsheet, FileDown } from 'lucide-react';
 import { api, ApiError, PaginatedResponse } from '@/lib/api';
+// === Update #076 — import/export detail barang PO (form) via Excel. ===
+import { downloadExcelFile, uploadExcelFileJson, postExcelDownload } from '@/lib/excel';
+import type { PoDetailParseResult } from '@/types/api';
 import { useTabStore } from '@/store/tab-store';
 import { useAuthStore } from '@/store/auth-store';
 import { useFormDraft, draftKey } from '@/hooks/use-form-draft';
@@ -117,7 +120,7 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   const activeTabId = useTabStore((s) => s.activeTabId);
   const closeTab = useTabStore((s) => s.closeTab);
   const refreshListTab = useTabStore((s) => s.refreshListTab);
-  const readOnly = !!lockedStatus || (!!original && !canEditOrder(original.status));
+  const readOnly = !!lockedStatus || (!!original && !canEditOrder(original.status, kind));
   const disabled = loading || submitting || readOnly || !!loadError;
   const partyKey = isSales ? 'pelangganId' : 'supplierId';
 
@@ -417,7 +420,11 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
           ropItemId: '',
           bebas,
           itemNama: bebas ? d.itemNama || '' : '',
-          itemSatuan: bebas ? d.itemSatuan || '' : ''
+          itemSatuan: bebas ? d.itemSatuan || '' : '',
+          // === Update #076 — PPh23 per item: penawaran tidak menyimpan PPh23
+          // per baris → default non-aktif (tarif default 2%). ===
+          pph23Applicable: false,
+          pph23: '2'
         };
       });
       setLines(mapped.length ? mapped : [newOrderLine()]);
@@ -463,6 +470,8 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   }, []);
 
   // Update #032 — toggle mode baris (sales create/edit-DRAFT): master ↔ bebas.
+  // Update #076 — toggle kini berlaku JUGA untuk PO (item bebas PO: jasa/teks
+  // bebas di luar master barang — mirror #032 SO; backend kini mendukung).
   const toggleLineMode = (key: string) => {
     setLines((prev) => prev.map((line) => (line.key === key ? { ...line, bebas: !line.bebas, barangId: !line.bebas ? '' : line.barangId, satuanId: !line.bebas ? '' : line.satuanId, itemNama: line.bebas ? '' : line.itemNama, itemSatuan: line.bebas ? '' : line.itemSatuan } : line)));
   };
@@ -475,9 +484,98 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
     setLines((prev) => prev.map((line) => (line.key === key ? { ...line, [field]: value } : line)));
   };
 
+  // === Update #076 — toggle PPh23 per baris (khusus PO, Opsi 1): baris
+  // ber-flag kena PPh23 dengan tarif barisnya; baris lain mengikuti tarif
+  // dokumen (kartu Pajak) bila aktif. ===
+  const toggleLinePph23 = (key: string) => {
+    setLines((prev) => prev.map((line) => (line.key === key ? { ...line, pph23Applicable: !line.pph23Applicable } : line)));
+  };
+
+  // ── Update #076 — IMPORT detail barang PO dari Excel (parse backend →
+  // tambah baris). Barang dicocokkan ke master (kode/nama); tidak cocok →
+  // baris ITEM BEBAS dgn nama teks dari file. ──
+  const importDetailRef = useRef<HTMLInputElement | null>(null);
+  const [importingDetail, setImportingDetail] = useState(false);
+  const handleDetailImport = async (file: File) => {
+    if (isSales) return;
+    setImportingDetail(true);
+    try {
+      const result = await uploadExcelFileJson<PoDetailParseResult>('/pembelian/purchase-order/detail/parse-import', file);
+      if (result.rows.length > 0) {
+        setLines((prev) => [
+          ...prev,
+          ...result.rows.map((r) => ({
+            key: crypto.randomUUID(),
+            barangId: r.barangId || '',
+            satuanId: r.satuanId || '',
+            harga: String(r.harga ?? 0),
+            qty: String(r.qty ?? 1),
+            diskon: '0',
+            salesOrderId: '',
+            jenisPembelian: '',
+            ropItemId: '',
+            bebas: !r.barangId,
+            itemNama: r.itemNama || r.namaBarang || '',
+            itemSatuan: r.itemSatuan || (r.satuanId ? '' : r.satuanNama || ''),
+            pph23Applicable: false,
+            pph23: '2'
+          }))
+        ]);
+      }
+      toast.success(`Import selesai: ${result.sukses} baris ditambahkan${result.gagal > 0 ? `, ${result.gagal} baris gagal` : ''}`);
+      if (result.errors?.length) {
+        const preview = result.errors
+          .slice(0, 3)
+          .map((e) => `Baris ${e.baris}: ${e.pesan}`)
+          .join('\n');
+        const sisa = result.errors.length - Math.min(result.errors.length, 3);
+        toast.warning(`${preview}${sisa > 0 ? `\n…dan ${sisa} baris lainnya` : ''}`, { duration: 8000, description: 'Perbaiki baris bersangkutan di file lalu import ulang bila perlu.' });
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal mengimpor file');
+    } finally {
+      setImportingDetail(false);
+      if (importDetailRef.current) importDetailRef.current.value = '';
+    }
+  };
+
+  // ── Update #076 — EXPORT detail barang PO (form) ke Excel (backend
+  // me-render .xlsx; baris bebas memakai nama teks). ──
+  const [exportingDetail, setExportingDetail] = useState(false);
+  const handleDetailExport = async () => {
+    if (isSales) return;
+    const usable = lines.filter((line) => line.barangId || (line.bebas && line.itemNama.trim()));
+    if (usable.length === 0) {
+      toast.error('Belum ada baris barang untuk diexport');
+      return;
+    }
+    setExportingDetail(true);
+    try {
+      await postExcelDownload(
+        '/pembelian/purchase-order/detail/export',
+        usable.map((line) => ({
+          barangId: line.bebas ? null : line.barangId,
+          itemNama: line.bebas ? line.itemNama.trim() : null,
+          itemSatuan: line.bebas ? line.itemSatuan.trim() || null : null,
+          satuanId: line.bebas ? null : line.satuanId || null,
+          qty: Number(line.qty) || 0,
+          harga: Number(line.harga) || 0,
+          diskon: Number(line.diskon) || 0
+        })),
+        'detail-barang-po.xlsx'
+      );
+      toast.success('Export detail barang berhasil diunduh');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal mengunduh export');
+    } finally {
+      setExportingDetail(false);
+    }
+  };
+
   async function save() {
     if (disabled || submittingRef.current) return;
-    // Update #032 — baris boleh barang master ATAU item bebas (khusus SO).
+    // Update #032 — baris boleh barang master ATAU item bebas (SO; Update
+    // #076 — kini JUGA PO: item bebas PO = teks bebas di luar master barang).
     const hasUsableLine = lines.some((line) => line.barangId || (line.bebas && line.itemNama.trim()));
     if (!header[partyKey] || !header.tanggal || !hasUsableLine) {
       // === Update #049 — catat field mana yang terlewat; setelah dialog
@@ -487,11 +585,12 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
       if (!header.tanggal) missing.push('tanggal');
       if (!hasUsableLine) missing.push('detail');
       pendingFocusRef.current = missing;
-      setError(isSales ? 'Tanggal, pelanggan, dan minimal satu baris (barang atau item bebas) wajib diisi.' : 'Tanggal, pelanggan/supplier, dan minimal satu barang wajib diisi.');
+      setError('Tanggal, pelanggan/supplier, dan minimal satu baris (barang atau item bebas) wajib diisi.');
       return;
     }
-    // Update #032 — baris bebas wajib punya nama item.
-    if (isSales && lines.some((line) => line.bebas && !line.itemNama.trim())) {
+    // Update #032 — baris bebas wajib punya nama item (Update #076 — berlaku
+    // untuk SO dan PO).
+    if (lines.some((line) => line.bebas && !line.itemNama.trim())) {
       pendingFocusRef.current = ['detail'];
       setError('Setiap baris item bebas wajib memiliki nama item — isi kolom nama item atau kembalikan ke mode barang master.');
       return;
@@ -523,7 +622,7 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
         ? buildOrderUpdate(kind, header, lines, original)
         : {
             ...serializeOrderHeader(kind, header),
-            details: serializeOrderLines(lines),
+            details: serializeOrderLines(lines, kind),
             biayaTambahan: costs.filter((cost) => cost.nama.trim()).map((cost) => ({ nama: cost.nama.trim(), jumlah: Number(cost.jumlah) })),
             // Update #040 — payload pembayaranTermin (#031) DIHAPUS: SO baru
             // tidak lagi membawa termin; pembayaran lewat alur Invoice.
@@ -555,7 +654,7 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
       if (savedId.current) {
         try {
           const latest = await api.get<OrderResponse>(`${orderEndpoint(kind)}/${savedId.current}`);
-          if (!canEditOrder(latest.status)) setLockedStatus(latest.status);
+          if (!canEditOrder(latest.status, kind)) setLockedStatus(latest.status);
         } catch {
           /* Preserve the original save error. */
         }
@@ -648,7 +747,33 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   const liveDiskon = liveSubtotal * ((Number(header.diskonGlobal) || 0) / 100);
   const liveDpp = liveSubtotal - liveDiskon;
   const livePpn = !isSales && header.ppnApplicable === 'true' ? liveDpp * ((Number(header.ppn) || 0) / 100) : 0;
-  const livePph23 = !isSales && header.pph23Applicable === 'true' ? liveDpp * ((Number(header.pph23) || 0) / 100) : 0;
+  // === Update #076 — PPh23 per item (Opsi 1, khusus PO): baris ber-flag
+  // memakai tarif barisnya; baris tanpa flag mengikuti tarif dokumen (bila
+  // aktif) — tidak ada pemotongan ganda. Rumus = Σ PPh23 per baris (mirror
+  // backend document_totals._pph23_per_item_po). ===
+  const livePph23 = (() => {
+    if (isSales) return 0;
+    const docActive = header.pph23Applicable === 'true';
+    const docRate = Number(header.pph23) || 0;
+    if (!docActive && !lines.some((line) => line.pph23Applicable)) return 0;
+    return lines.reduce((sum, line) => {
+      const neto = lineTotal(line);
+      const barisDpp = liveSubtotal > 0 ? (neto * liveDpp) / liveSubtotal : 0;
+      const tarif = line.pph23Applicable ? Number(line.pph23) || 2 : docActive ? docRate : null;
+      return tarif === null ? sum : sum + barisDpp * (tarif / 100);
+    }, 0);
+  })();
+  const livePph23PerItem = (() => {
+    // Bagian dari livePph23 yang berasal dari baris ber-flag (untuk info preview).
+    if (isSales) return 0;
+    if (!lines.some((line) => line.pph23Applicable)) return 0;
+    return lines.reduce((sum, line) => {
+      if (!line.pph23Applicable) return sum;
+      const neto = lineTotal(line);
+      const barisDpp = liveSubtotal > 0 ? (neto * liveDpp) / liveSubtotal : 0;
+      return sum + barisDpp * ((Number(line.pph23) || 2) / 100);
+    }, 0);
+  })();
   const liveBiaya = costs.reduce((sum, cost) => sum + (Number(cost.jumlah) || 0), 0);
   // Update #042 — SO: grand total = subtotal − diskon + biaya (tanpa PPN);
   // PO: DPP + PPN + biaya − PPh23 (pajak hanya di PO/invoice).
@@ -957,6 +1082,10 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                           <TableHead className="min-w-24">Qty</TableHead>
                           <TableHead className="min-w-32">Harga ({header.currency || '-'})</TableHead>
                           <TableHead className="min-w-24">Diskon %</TableHead>
+                          {/* === Update #076 — kolom PPh23 PER ITEM (khusus PO,
+                            Opsi 1): centang + tarif per baris; baris tanpa
+                            centang mengikuti tarif dokumen (kartu Pajak). === */}
+                          {!isSales && <TableHead className="min-w-28">PPh23</TableHead>}
                           {/* === Update #042 — kolom DP (Rp) DIHAPUS: SO adalah dokumen
                             nilai penuh; DP bertahap & pelunasan ditagih lewat
                             pembuatan Invoice (field DP/Pelunasan). === */}
@@ -972,19 +1101,18 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                         {lines.map((line, index) => (
                           <TableRow key={line.key}>
                             <TableCell>
-                              {/* === Update #032 — dua mode baris (khusus SO):
-                                master (dropdown barang) / BEBAS (input nama
-                                item — jasa/custom, tidak di master barang).
-                                Ikon toggle di kiri kolom. PO tetap master saja. === */}
+                              {/* === Update #032 — dua mode baris: master (dropdown
+                                barang) / BEBAS (input nama item — jasa/custom,
+                                tidak di master barang). Ikon toggle di kiri
+                                kolom. Update #076 — kini berlaku untuk SO DAN
+                                PO (item bebas PO — teks bebas, mirror #032 SO). === */}
                               <div className="flex items-center gap-1">
-                                {isSales && (
-                                  <Button variant="ghost" size="icon" className={line.bebas ? 'h-7 w-7 shrink-0 text-amber-600' : 'h-7 w-7 shrink-0 text-muted-foreground'} onClick={() => toggleLineMode(line.key)} disabled={disabled || lockDetail} title={line.bebas ? 'Item bebas (ketik manual — tidak di master barang, tidak menyentuh gudang; bisa difakturkan). Klik untuk pilih dari master barang.' : 'Pilih dari master barang. Klik untuk ketik item bebas (jasa/custom).'} aria-label={line.bebas ? 'Ganti ke mode master barang' : 'Ganti ke mode item bebas'}>
-                                    {line.bebas ? <Type className="h-3.5 w-3.5" /> : <Package className="h-3.5 w-3.5" />}
-                                  </Button>
-                                )}
-                                {isSales && line.bebas ? <Input aria-label={`Nama item bebas baris ${index + 1}`} placeholder="Nama item / jasa (bebas)" value={line.itemNama} onChange={(event) => updateLine(line.key, 'itemNama', event.target.value)} disabled={disabled || lockDetail} maxLength={200} /> : <SearchableDropdown className="min-w-0 flex-1" value={line.barangId} onValueChange={(value) => updateLine(line.key, 'barangId', value)} options={barangOptions} disabled={disabled || lockDetail} compact />}
+                                <Button variant="ghost" size="icon" className={line.bebas ? 'h-7 w-7 shrink-0 text-amber-600' : 'h-7 w-7 shrink-0 text-muted-foreground'} onClick={() => toggleLineMode(line.key)} disabled={disabled || lockDetail} title={line.bebas ? 'Item bebas (ketik manual — tidak di master barang, tidak menyentuh gudang). Klik untuk pilih dari master barang.' : 'Pilih dari master barang. Klik untuk ketik item bebas (jasa/custom — ketik bebas).'} aria-label={line.bebas ? 'Ganti ke mode master barang' : 'Ganti ke mode item bebas'}>
+                                  {line.bebas ? <Type className="h-3.5 w-3.5" /> : <Package className="h-3.5 w-3.5" />}
+                                </Button>
+                                {line.bebas ? <Input aria-label={`Nama item bebas baris ${index + 1}`} placeholder="Nama item / jasa (bebas)" value={line.itemNama} onChange={(event) => updateLine(line.key, 'itemNama', event.target.value)} disabled={disabled || lockDetail} maxLength={200} /> : <SearchableDropdown className="min-w-0 flex-1" value={line.barangId} onValueChange={(value) => updateLine(line.key, 'barangId', value)} options={barangOptions} disabled={disabled || lockDetail} compact />}
                                 {/* Update #007: quick add barang langsung di baris (mode master saja — bebas tidak perlu master) */}
-                                {!(isSales && line.bebas) && !lockDetail && (
+                                {!line.bebas && !lockDetail && (
                                   <QuickAddBarangButton
                                     compact
                                     disabled={disabled}
@@ -1011,7 +1139,7 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                             </TableCell>
                             <TableCell>
                               {/* Update #032 — baris bebas: satuan teks bebas (bukan dropdown master). */}
-                              {isSales && line.bebas ? (
+                              {line.bebas ? (
                                 <Input aria-label={`Satuan item bebas baris ${index + 1}`} placeholder="mis. JOB / LOT" value={line.itemSatuan} onChange={(event) => updateLine(line.key, 'itemSatuan', event.target.value)} disabled={disabled || lockDetail} maxLength={50} />
                               ) : (
                                 <div className="flex items-center gap-1">
@@ -1039,6 +1167,25 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                             <TableCell>
                               <Input aria-label={`diskon baris ${index + 1}`} type="number" step="any" value={line.diskon} onChange={(event) => updateLine(line.key, 'diskon', event.target.value)} disabled={disabled || lockDetail} />
                             </TableCell>
+                            {/* === Update #076 — PPh23 PER ITEM (khusus PO, Opsi 1):
+                              centang + tarif per baris. Baris tercentang kena
+                              PPh23 dgn tarif barisnya; baris lain mengikuti
+                              tarif dokumen (kartu Pajak bila aktif) — tidak ada
+                              pemotongan ganda. Nilai per baris tampil di bawah. === */}
+                            {!isSales && (
+                              <TableCell className="whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  <Checkbox aria-label={`PPh23 baris ${index + 1}`} checked={line.pph23Applicable} onCheckedChange={() => toggleLinePph23(line.key)} disabled={disabled || lockDetail} title={line.pph23Applicable ? 'Baris kena PPh23 dengan tarif baris ini. Klik untuk lepas (ikut tarif dokumen).' : 'Centang bila baris ini kena PPh23 dengan tarif tersendiri (tidak ikut tarif dokumen).'} />
+                                  {line.pph23Applicable && (
+                                    <>
+                                      <Input aria-label={`Tarif PPh23 baris ${index + 1} (persen)`} type="number" step="any" min={0} max={100} className="h-8 w-20 text-xs" value={line.pph23} onChange={(event) => updateLine(line.key, 'pph23', event.target.value)} disabled={disabled || lockDetail} title="Tarif PPh23 baris ini — mis. 2 / 4 / 6 (sesuai jenis jasa)" />
+                                      <span className="text-xs text-muted-foreground">%</span>
+                                    </>
+                                  )}
+                                </div>
+                                {line.pph23Applicable && <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground">−{formatOrderMoney((liveSubtotal > 0 ? (lineTotal(line) * liveDpp) / liveSubtotal : 0) * ((Number(line.pph23) || 2) / 100), header.currency)}</p>}
+                              </TableCell>
+                            )}
                             {/* === Update #042 — input DP per baris DIHAPUS
                               (baris SO selalu nilai penuh; DP/Pelunasan kini
                               satu field header di Invoice). === */}
@@ -1070,12 +1217,47 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                     </Table>
                   </div>
                   {/* === Update #045 — tombol tambah baris TIDAK DITAMPILKAN saat
-                    menarik data dari penawaran (baris mengikuti dokumen sumber). === */}
+                    menarik data dari penawaran (baris mengikuti dokumen sumber). ===
+                    === Update #076 — tombol IMPORT/EXPORT detail barang PO
+                    (khusus pembelian; kolom file: Barang, Satuan, QTY, Harga). === */}
                   {!readOnly && !lockDetail && (
-                    <Button variant="outline" size="sm" disabled={disabled} onClick={() => setLines((prev) => [...prev, newOrderLine()])}>
-                      <Plus className="mr-2 h-4 w-4" />
-                      {isSales ? 'Tambah Barang / Item' : 'Tambah Barang'}
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button variant="outline" size="sm" disabled={disabled} onClick={() => setLines((prev) => [...prev, newOrderLine()])}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        {isSales ? 'Tambah Barang / Item' : 'Tambah Barang'}
+                      </Button>
+                      {!isSales && (
+                        <>
+                          <Button variant="outline" size="sm" className="gap-1.5" disabled={disabled || importingDetail} onClick={() => importDetailRef.current?.click()} title="Import baris barang dari file Excel (kolom: Barang, Satuan, QTY, Harga — barang dicocokkan ke master; tidak cocok menjadi item bebas)">
+                            {importingDetail ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Import Excel
+                          </Button>
+                          <Button variant="ghost" size="sm" className="gap-1.5" disabled={disabled || exportingDetail} onClick={() => void handleDetailExport()} title="Export baris barang saat ini ke file Excel">
+                            {exportingDetail ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />} Export
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="gap-1.5"
+                            onClick={() => {
+                              downloadExcelFile('/pembelian/purchase-order/detail/import-template', 'template-import-detail-po.xlsx').catch((e: unknown) => toast.error(e instanceof Error ? e.message : 'Gagal mengunduh template'));
+                            }}
+                            title="Unduh template import (kolom: Barang, Satuan, QTY, Harga)">
+                            <FileDown className="h-4 w-4" /> Template
+                          </Button>
+                          <input
+                            ref={importDetailRef}
+                            type="file"
+                            accept=".xlsx"
+                            className="hidden"
+                            aria-label="Pilih file Excel import detail barang PO"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleDetailImport(f);
+                            }}
+                          />
+                        </>
+                      )}
+                    </div>
                   )}
                   {/* === Update #042 — ringkasan live (khusus SO): dokumen nilai
                     PENUH tanpa PPN — grand total = subtotal − diskon + biaya.
@@ -1087,7 +1269,7 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                       Nilai item: <span className="font-mono font-medium text-foreground">{formatOrderMoney(liveSubtotal, header.currency)}</span> · grand total (perkiraan): <span className="font-mono font-medium text-foreground">{formatOrderMoney(liveGrandTotal, header.currency)}</span> — SO nilai penuh tanpa PPN; DP bertahap & pelunasan lewat pembuatan Invoice (bisa berkali-kali) dengan field DP/Pelunasan.
                     </p>
                   )}
-                  <p className="text-xs text-muted-foreground">{isSales ? 'Baris bisa barang master (dropdown) atau ITEM BEBAS (klik ikon Type di kiri baris — jasa/custom, tidak masuk master barang; bisa difakturkan, bisa dikirim sebagai baris surat jalan tanpa stok).' : ''}Grand total final dihitung ulang server saat disimpan. Jika detail diubah, seluruh daftar barang di atas akan menggantikan detail sebelumnya.</p>
+                  <p className="text-xs text-muted-foreground">Baris bisa barang master (dropdown) atau ITEM BEBAS (klik ikon Type di kiri baris — jasa/custom, tidak masuk master barang; bisa difakturkan, bisa dikirim sebagai baris surat jalan tanpa stok).Grand total final dihitung ulang server saat disimpan. Jika detail diubah, seluruh daftar barang di atas akan menggantikan detail sebelumnya.{!isSales && ' Kolom PPh23 per baris: centang bila baris kena PPh23 dengan tarif tersendiri (mis. 2/4/6%) — baris tanpa centang mengikuti tarif dokumen pada kartu Pajak; total PPh23 dokumen = jumlah seluruh baris.'}</p>
                 </div>
                 <div className="space-y-3">
                   <Label>Biaya Tambahan</Label>
@@ -1185,6 +1367,15 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                         <div className="flex justify-between text-xs">
                           <span className="pl-3 text-muted-foreground">- PPh23 ({header.pph23 || 0}%)</span>
                           <span className="font-mono text-destructive">({formatOrderMoney(livePph23, header.currency)})</span>
+                        </div>
+                      )}
+                      {/* === Update #076 — info PPh23 per item: bila ada baris
+                        ber-flag, tampilkan rincian per-itemnya (baris tanpa
+                        flag mengikuti tarif dokumen di atas). === */}
+                      {livePph23PerItem > 0 && (
+                        <div className="flex justify-between text-xs">
+                          <span className="pl-3 text-muted-foreground">&nbsp;&nbsp;· dari baris ber-PPh23</span>
+                          <span className="font-mono text-destructive">({formatOrderMoney(livePph23PerItem, header.currency)})</span>
                         </div>
                       )}
                       {liveBiaya > 0 && (

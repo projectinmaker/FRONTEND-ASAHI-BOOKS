@@ -62,11 +62,13 @@ function mapPembelianData(d: PurchaseOrderResponse): PembelianData {
     picGudangTelepon: d.picGudangTelepon || '',
     detail: (d.details || []).map<PembelianDetailRow>((r) => ({
       id: r.id,
-      barang: r.barang?.nama || '',
+      // === Update #076 — baris item bebas (barang NULL): tampilkan nama
+      // snapshot itemNama (jasa/teks bebas di luar master barang). ===
+      barang: r.barang?.nama || r.itemNama || '',
       harga: Number(r.harga) || 0,
       qty: Number(r.qty) || 0,
       diskon: Number(r.diskon) || 0,
-      satuan: r.satuan?.nama || '',
+      satuan: r.satuan?.nama || r.itemSatuan || '',
       // Update #002: kolom Ket. SO + Jenis Belanja per baris
       so: r.salesOrder?.noPesanan || '',
       jenis: jenisPembelianLabel(r.jenisPembelian)
@@ -82,7 +84,14 @@ function mapPembelianData(d: PurchaseOrderResponse): PembelianData {
     // === Update ASAHI — pilihan PPh23/PPN saat input PO (opsional) ===
     ppnApplicable: d.ppnApplicable ?? true,
     pph23Applicable: d.pph23Applicable ?? false,
-    pph23: Number(d.pph23) || 0
+    pph23: Number(d.pph23) || 0,
+    // === Update #076 — total TERSIMPAN backend (PPh23 per item akurat). ===
+    subTotal: Number(d.subTotal) || 0,
+    totalDiskon: Number(d.totalDiskon) || 0,
+    totalPpn: Number(d.totalPpn) || 0,
+    totalPph23: Number(d.totalPph23) || 0,
+    totalBiayaTambahan: Number(d.totalBiayaTambahan) || 0,
+    grandTotal: Number(d.grandTotal) || 0
   };
 }
 
