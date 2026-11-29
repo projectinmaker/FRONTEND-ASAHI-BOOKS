@@ -332,6 +332,12 @@ function DetailTableWithPrice({ rows, setRows, barangOptions, hideDiskon = false
                           <Input aria-label="Nama item bebas" placeholder="Nama item / jasa (bebas)" className="h-8 text-xs" value={row.itemNama || ''} onChange={(e) => updateRow(row.id, 'itemNama', e.target.value)} maxLength={200} disabled={rowLocked(row)} />
                           <Input aria-label="Satuan item bebas" placeholder="Satuan" className="h-8 w-24 text-xs" value={row.itemSatuan || ''} onChange={(e) => updateRow(row.id, 'itemSatuan', e.target.value)} maxLength={50} disabled={rowLocked(row)} />
                         </>
+                      ) : row.salesOrderDetailId || row.deliveryDetailId ? (
+                        /* === Update #077 — baris ter-link SO/DO (terkunci): nama
+                           tampil sebagai TEKS mengikuti dokumen sumber — bisa berupa
+                           OVERRIDE nama item dari SO (mengikuti penamaan PO
+                           pelanggan, beda dari nama master barang). === */
+                        <Input aria-label="Nama item baris" className="h-8 text-xs" value={row.barangNama || row.itemNama || '-'} disabled title="Nama mengikuti line SO/DO sumber (bisa berupa nama item khusus di SO)" />
                       ) : (
                         <>
                           <SearchableDropdown className="min-w-0 flex-1" value={row.barangId} onValueChange={(v) => updateRow(row.id, 'barangId', v)} options={barangOptions.map((b) => ({ id: b.id, label: b.nama, subtitle: b.kode }))} placeholder="Pilih barang..." compact disabled={rowLocked(row)} />
@@ -641,6 +647,12 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
                     {/* Update #041 — baris item bebas: nama diketik manual (bukan dropdown master). */}
                     {row.bebas ? (
                       <Input aria-label="Nama item bebas" placeholder="Nama item / manufaktur (bebas)" className="h-8 text-xs" value={row.itemNama || ''} onChange={(e) => updateRow(row.id, 'itemNama', e.target.value)} maxLength={200} disabled={rowLocked(row)} />
+                    ) : row.salesOrderDetailId ? (
+                      /* === Update #077 — baris ter-link SO: nama tampil sebagai
+                         TEKS mengikuti dokumen sumber — bisa berupa OVERRIDE nama
+                         item dari SO (mengikuti penamaan PO pelanggan, beda dari
+                         nama master barang); barang tidak bisa diganti. === */
+                      <Input aria-label={`Nama item baris ${row.kodeBarang || row.salesOrderDetailId}`} className="h-8 text-xs" value={row.barangNama || row.itemNama || '-'} disabled title="Nama mengikuti line Sales Order (bisa berupa nama item khusus di SO)" />
                     ) : (
                       <div className="flex items-center gap-1">
                         <SearchableDropdown className="min-w-0 flex-1" value={row.barangId} onValueChange={(v) => updateRow(row.id, 'barangId', v)} options={barangOptions.map((b) => ({ id: b.id, label: b.nama, subtitle: b.kode }))} placeholder="Pilih barang..." compact disabled={rowLocked(row)} />
@@ -1211,10 +1223,13 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
       const details: PengirimanBarangDetailCreate[] = includedRows
         // Update #041 — baris ITEM BEBAS ikut tersimpan (barangId null +
         // itemNama/itemSatuan; tanpa stok/HPP — murni baris surat jalan).
+        // === Update #077 — baris MASTER ter-link SO ikut membawa OVERRIDE
+        // NAMA (itemNama — nama khusus di SO, mis. penamaan PO pelanggan)
+        // supaya surat jalan & invoice menampilkan nama yang sama. ===
         .filter((r) => r.barangId || (r.bebas && (r.itemNama || '').trim()))
         .map((r) => ({
           barangId: r.bebas ? null : r.barangId,
-          itemNama: r.bebas ? (r.itemNama || '').trim() : null,
+          itemNama: (r.itemNama || '').trim() || null,
           itemSatuan: r.bebas ? (r.itemSatuan || '').trim() || null : null,
           qty: Number(r.qty),
           satuanId: r.bebas ? null : r.satuanId || null,
@@ -1621,8 +1636,11 @@ function PengirimanEditForm({ editId, subPage, initialNoSuratJalan, initialStatu
                         const nominal = doLineNominal(line.harga, line.qty, line.diskon);
                         return (
                           <TableRow key={line.id}>
-                            {/* Update #041 — baris item bebas (SO manufaktur/custom). */}
-                            <TableCell>{line.barang?.nama || line.itemNama || line.barangId}</TableCell>
+                            {/* Update #041 — baris item bebas (SO manufaktur/custom).
+                                === Update #077 — preferensi NAMA OVERRIDE item_nama
+                                (nama item di SO yang diedit saat menarik penawaran —
+                                bisa beda dari nama master barang). === */}
+                            <TableCell>{line.itemNama || line.barang?.nama || line.barangId}</TableCell>
                             <TableCell className={`whitespace-nowrap text-right font-mono text-xs${Number(line.qty) <= 0 ? ' text-destructive' : ''}`}>{line.qty}</TableCell>
                             <TableCell>{line.satuan?.nama || line.itemSatuan || line.satuanId}</TableCell>
                             <TableCell className="whitespace-nowrap text-right font-mono text-xs">{hargaNum === null ? '-' : formatRp(hargaNum)}</TableCell>
@@ -2104,9 +2122,12 @@ function InvoicePenjualanCreateForm({ subPage }: { subPage: string }) {
           // (bila baris ditarik dari SO / No DO).
           // Update #032 — baris BEBAS: barangId null + itemNama/itemSatuan
           // (jasa/custom — posting ke akun Pendapatan default).
+          // === Update #077 — baris MASTER ter-link SO/DO ikut membawa OVERRIDE
+          // NAMA (itemNama — nama khusus di SO sumber) supaya invoice
+          // menampilkan nama yang sama dengan SO/DO. ===
           return {
             barangId: r.bebas ? null : r.barangId,
-            itemNama: r.bebas ? (r.itemNama || '').trim() : null,
+            itemNama: (r.itemNama || '').trim() || null,
             itemSatuan: r.bebas ? (r.itemSatuan || '').trim() || null : null,
             harga,
             qty,

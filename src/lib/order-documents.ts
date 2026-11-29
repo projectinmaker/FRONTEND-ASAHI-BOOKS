@@ -93,7 +93,12 @@ export function serializeOrderLines(lines: OrderLine[], kind?: OrderKind) {
       // dikendalikan field DP/Pelunasan di header INVOICE. ===
       return {
         barangId: line.bebas ? null : line.barangId,
-        itemNama: line.bebas ? line.itemNama.trim() : null,
+        // === Update #077 — itemNama juga terkirim untuk BARIS MASTER (bukan
+        // hanya bebas) selama diisi: override nama item dokumen (SO hasil
+        // tarikan penawaran mengikuti penamaan PO pelanggan; PO hasil alur
+        // Detail ROP mengikuti penamaan pabrikan) — barang tetap ter-link
+        // untuk stok/pengiriman. Kosong → null (nama mengikuti master). ===
+        itemNama: line.bebas ? line.itemNama.trim() : line.itemNama.trim() || null,
         itemSatuan: line.bebas ? line.itemSatuan.trim() || null : null,
         satuanId: line.bebas ? null : line.satuanId || null,
         harga,

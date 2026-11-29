@@ -286,18 +286,27 @@ function DetailTableWithPrice({ rows, setRows, barangOptions, satuanOptions, onB
                 <TableRow key={row.id}>
                   <TableCell className="font-mono text-xs">{row.kodeBarang || '-'}</TableCell>
                   <TableCell>
-                    <div className="flex items-center gap-1">
-                      <SearchableDropdown className="min-w-0 flex-1" value={row.barangId} onValueChange={(v) => updateRow(row.id, 'barangId', v)} options={barangOptions.map((b) => ({ id: b.id, label: b.nama, subtitle: b.kode }))} placeholder="Pilih barang..." compact />
-                      {/* Update #007: quick add barang langsung di baris */}
-                      <QuickAddBarangButton
-                        compact
-                        onCreated={(b) => {
-                          const drop = toBarangDropdown(b);
-                          onBarangCreated?.(b);
-                          applyBarang(row.id, b.id, drop);
-                        }}
-                      />
-                    </div>
+                    {/* === Update #077 — baris ter-link PO (purchaseOrderDetailId):
+                        nama tampil READ-ONLY mengikuti dokumen sumber — bisa
+                        berupa OVERRIDE nama khusus dari PO (mis. hasil alur
+                        Detail ROP, beda dari nama master) maupun item bebas.
+                        Baris manual tetap memakai dropdown master. === */}
+                    {row.purchaseOrderDetailId ? (
+                      <Input aria-label="Nama item baris" className="h-8 text-xs" value={row.itemNama || row.barangNama || '-'} disabled title="Nama mengikuti baris PO sumber (bisa berupa nama item khusus di PO)" />
+                    ) : (
+                      <div className="flex items-center gap-1">
+                        <SearchableDropdown className="min-w-0 flex-1" value={row.barangId} onValueChange={(v) => updateRow(row.id, 'barangId', v)} options={barangOptions.map((b) => ({ id: b.id, label: b.nama, subtitle: b.kode }))} placeholder="Pilih barang..." compact />
+                        {/* Update #007: quick add barang langsung di baris */}
+                        <QuickAddBarangButton
+                          compact
+                          onCreated={(b) => {
+                            const drop = toBarangDropdown(b);
+                            onBarangCreated?.(b);
+                            applyBarang(row.id, b.id, drop);
+                          }}
+                        />
+                      </div>
+                    )}
                   </TableCell>
                   {satuanOptions && (
                     <TableCell>
@@ -497,9 +506,13 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, metode
                 <TableCell>
                   {/* === Update #076 — baris item bebas hasil tarikan PO: nama
                       tampil read-only (mengikuti PO; tidak bisa dipilih dari
-                      master karena bukan barang master). === */}
-                  {row.bebas && row.purchaseOrderDetailId ? (
-                    <Input aria-label="Nama item bebas" className="h-8 text-xs" value={row.itemNama || row.barangNama || ''} disabled title="Baris item bebas dari PO — nama mengikuti dokumen sumber" />
+                      master karena bukan barang master).
+                      === Update #077 — SEMUA baris ter-link PO (master & bebas)
+                      tampil read-only: nama mengikuti dokumen sumber — bisa
+                      berupa OVERRIDE nama khusus dari PO (mis. hasil alur
+                      Detail ROP, beda dari nama master barang). === */}
+                  {row.purchaseOrderDetailId ? (
+                    <Input aria-label="Nama item baris" className="h-8 text-xs" value={row.itemNama || row.barangNama || '-'} disabled title="Nama mengikuti baris PO sumber (bisa berupa nama item khusus di PO)" />
                   ) : (
                     <div className="flex items-center gap-1">
                       <SearchableDropdown className="min-w-0 flex-1" value={row.barangId} onValueChange={(v) => updateRow(row.id, 'barangId', v)} options={barangOptions.map((b) => ({ id: b.id, label: b.nama, subtitle: b.kode }))} placeholder="Pilih barang..." compact />
@@ -1272,11 +1285,14 @@ export function PenerimaanCreateForm({ initialPurchaseOrderId }: { initialPurcha
     try {
       const details: PenerimaanBarangDetailCreate[] = fDetail
         // === Update #076 — baris item bebas ikut (barangId null + nama/satuan
-        // teks — tidak menggerakkan stok saat penerimaan difinalisasi). ===
+        // teks — tidak menggerakkan stok saat penerimaan difinalisasi).
+        // === Update #077 — baris MASTER ter-link PO ikut membawa OVERRIDE
+        // NAMA (itemNama — nama khusus di PO, mis. hasil alur Detail ROP);
+        // kosong → null (nama master). === */}
         .filter((r) => r.barangId || (r.bebas && (r.itemNama || r.barangNama || '').trim()))
         .map((r) => ({
           barangId: r.bebas ? null : r.barangId,
-          itemNama: r.bebas ? (r.itemNama || r.barangNama || '').trim() : null,
+          itemNama: (r.itemNama || (r.bebas ? r.barangNama : '') || '').trim() || null,
           itemSatuan: r.bebas ? (r.itemSatuan || r.satuanNama || '').trim() || null : null,
           qty: Number(r.qty),
           satuanId: r.bebas ? null : r.satuanId || null,
@@ -1761,9 +1777,11 @@ export function PenerimaanEditForm({ editId }: { editId: string }) {
                   <TableBody>
                     {editDetails.map((line) => (
                       <TableRow key={line.id}>
-                        <TableCell>{line.barang?.nama || line.barangId}</TableCell>
+                        {/* === Update #077 — preferensi nama override item_nama
+                            (nama khusus di PO sumber); fallback nama master. === */}
+                        <TableCell>{line.itemNama || line.barang?.nama || line.barangId}</TableCell>
                         <TableCell className={Number(line.qty) <= 0 ? 'text-destructive' : undefined}>{line.qty}</TableCell>
-                        <TableCell>{line.satuan?.nama || line.satuanId}</TableCell>
+                        <TableCell>{line.itemSatuan || line.satuan?.nama || line.satuanId}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -2060,9 +2078,11 @@ function InvoiceCreateForm() {
           const harga = parseFloat(r.harga) || 0;
           const diskon = parseFloat(r.diskon) || 0;
           // Task 16-c2: link per baris ke line PO (bila baris ditarik dari PO).
+          // === Update #077 — baris MASTER ter-link PO ikut membawa OVERRIDE
+          // NAMA (itemNama — nama khusus di PO); kosong → null (nama master). ===
           return {
             barangId: r.bebas ? null : r.barangId,
-            itemNama: r.bebas ? (r.itemNama || r.barangNama || '').trim() : null,
+            itemNama: (r.itemNama || (r.bebas ? r.barangNama : '') || '').trim() || null,
             itemSatuan: r.bebas ? (r.itemSatuan || r.satuanNama || '').trim() || null : null,
             satuanId: r.bebas ? null : r.satuanId || null,
             harga,

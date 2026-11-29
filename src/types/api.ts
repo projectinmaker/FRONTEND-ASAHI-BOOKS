@@ -3821,7 +3821,9 @@ export interface StokKartuSummaryResponse {
 // ── Pelunasan (Tahap 3 — Payment Allocation) ────────────────────────────
 
 export type JenisPelunasan = 'piutang' | 'hutang';
-export type StatusPembayaran = 'BELUM_DIBAYAR' | 'PARSIAL' | 'LUNAS' | 'LEBIH_BAYAR';
+// === Update #077 — state non-aktif dari settlement_service.balances ikut
+// di-label badge: BELUM_DIPOSTING / BELUM_EFEKTIF / DIBATALKAN. ===
+export type StatusPembayaran = 'BELUM_DIBAYAR' | 'PARSIAL' | 'LUNAS' | 'LEBIH_BAYAR' | 'BELUM_DIPOSTING' | 'BELUM_EFEKTIF' | 'DIBATALKAN';
 
 export interface PelunasanAlokasiCreate {
   invoiceId: string;

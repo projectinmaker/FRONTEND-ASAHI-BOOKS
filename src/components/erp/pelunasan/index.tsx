@@ -833,6 +833,11 @@ function PelunasanTab({ jenis, refreshKey, embedded, onFinished, onDirtyChange }
       // Pembayaran di modul Kas & Bank supaya dokumen settlement langsung
       // terlihat di list kas/bank (tab terbuka ikut memuat ulang).
       useTabStore.getState().refreshListTab('cash-bank', isPiutang ? 'penerimaan' : 'pembayaran');
+      // === Update #077 — refresh juga daftar Invoice (Sales/Purchasing)
+      // supaya kolom "Status Bayar" langsung memuat status terbaru
+      // (Belum Dibayar → Parsial/Lunas setelah penerimaan/pembayaran). ===
+      useTabStore.getState().refreshListTab('sales', 'invoice');
+      useTabStore.getState().refreshListTab('purchasing', 'invoice');
       // Update #02 — mode embedded (form Penerimaan/Pembayaran, jenis
       // Pembayaran Invoice): setelah posting sukses, tutup tab form &
       // kembali ke daftar — sama seperti perilaku form kas umum.

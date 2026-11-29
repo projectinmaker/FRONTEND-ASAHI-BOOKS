@@ -63,8 +63,11 @@ function mapPembelianData(d: PurchaseOrderResponse): PembelianData {
     detail: (d.details || []).map<PembelianDetailRow>((r) => ({
       id: r.id,
       // === Update #076 — baris item bebas (barang NULL): tampilkan nama
-      // snapshot itemNama (jasa/teks bebas di luar master barang). ===
-      barang: r.barang?.nama || r.itemNama || '',
+      // snapshot itemNama (jasa/teks bebas di luar master barang).
+      // === Update #077 — PREFERENSI OVERRIDE item_nama: baris PO hasil alur
+      // Detail ROP bisa punya nama khusus (beda dari nama master barang) —
+      // nama master hanya fallback. ===
+      barang: r.itemNama || r.barang?.nama || '',
       harga: Number(r.harga) || 0,
       qty: Number(r.qty) || 0,
       diskon: Number(r.diskon) || 0,
@@ -188,9 +191,11 @@ function mapPenerimaanData(d: PenerimaanBarangResponse): PenerimaanData {
     alamat: d.alamat || '',
     detail: (d.details || []).map<PenerimaanDetailRow>((r) => ({
       id: r.id,
-      barang: r.barang?.nama || '',
+      // === Update #077 — preferensi nama override item_nama (nama khusus
+      // baris PO sumber — mis. hasil alur Detail ROP); fallback master. ===
+      barang: r.itemNama || r.barang?.nama || '',
       qty: Number(r.qty) || 0,
-      satuan: r.satuan?.nama || ''
+      satuan: r.satuan?.nama || r.itemSatuan || ''
     })),
     keterangan: d.keterangan || ''
   };
@@ -276,7 +281,9 @@ function mapInvoicePembelianData(d: PurchaseInvoiceResponse): InvoicePembelianDa
     alamat: d.alamat || '',
     detail: (d.details || []).map<PembelianDetailRow>((r) => ({
       id: r.id,
-      barang: r.barang?.nama || '',
+      // === Update #077 — preferensi nama override item_nama (nama khusus
+      // baris PO sumber — mis. hasil alur Detail ROP); fallback master. ===
+      barang: r.itemNama || r.barang?.nama || '',
       harga: Number(r.harga) || 0,
       qty: Number(r.qty) || 0,
       diskon: Number(r.diskon) || 0,
@@ -388,7 +395,8 @@ function mapReturPembelianData(d: PurchaseReturResponse): ReturPembelianData {
     alamat: d.alamat || '',
     detail: (d.details || []).map<ReturDetailRow>((r) => ({
       id: r.id,
-      barang: r.barang?.nama || '',
+      // === Update #077 — preferensi nama override item_nama bila ada. ===
+      barang: r.itemNama || r.barang?.nama || '',
       harga: Number(r.harga) || 0,
       qty: Number(r.qty) || 0,
       // Update #5: nama satuan per baris dari backend (PurchaseReturDetailResponse.satuan).

@@ -53,7 +53,10 @@ function mapPesananData(d: SalesOrderResponse): PesananData {
     detail: (d.details || []).map<DetailRow>((r) => ({
       id: r.id,
       // Update #032 — fallback nama item BEBAS (baris SO tanpa barang master).
-      barang: r.barang?.nama || r.itemNama || '',
+      // === Update #077 — PREFERENSI OVERRIDE item_nama: nama item di SO bisa
+      // diedit saat menarik penawaran (mengikuti penamaan PO pelanggan) —
+      // nama master hanya fallback bila tanpa override. ===
+      barang: r.itemNama || r.barang?.nama || '',
       harga: Number(r.harga) || 0,
       qty: Number(r.qty) || 0,
       diskon: Number(r.diskon) || 0,
@@ -161,7 +164,9 @@ function mapPengirimanData(d: PengirimanBarangResponse): PengirimanData {
       id: r.id,
       // Update #041 — fallback nama/satuan ITEM BEBAS (baris DO dari SO
       // manufaktur/jasa/custom tanpa barang master).
-      barang: r.barang?.nama || r.itemNama || '',
+      // === Update #077 — PREFERENSI OVERRIDE item_nama (nama khusus di SO
+      // sumber — mengikuti penamaan PO pelanggan); nama master fallback. ===
+      barang: r.itemNama || r.barang?.nama || '',
       harga: 0,
       qty: Number(r.qty) || 0,
       diskon: 0,
@@ -259,7 +264,9 @@ function mapInvoiceData(d: SalesInvoiceResponse): InvoiceData {
     detail: (d.details || []).map<DetailRow>((r) => ({
       id: r.id,
       // Update #032 — fallback nama item BEBAS (baris invoice jasa/custom).
-      barang: r.barang?.nama || r.itemNama || '',
+      // === Update #077 — PREFERENSI OVERRIDE item_nama (nama khusus di SO/DO
+      // sumber — mengikuti penamaan PO pelanggan); nama master fallback. ===
+      barang: r.itemNama || r.barang?.nama || '',
       harga: Number(r.harga) || 0,
       qty: Number(r.qty) || 0,
       diskon: Number(r.diskon) || 0,

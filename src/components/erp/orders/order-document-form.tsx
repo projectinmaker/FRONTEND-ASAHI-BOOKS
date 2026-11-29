@@ -90,7 +90,10 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   // punya termin (read-only). ===
   const [savedTermins, setSavedTermins] = useState<SoTerminResponse[]>([]);
   // === Update #032 — "Pilih Penawaran" di form SO (create-only): daftar
-  // penawaran DRAFT/SELESAI (SELESAI = repeat order). Saat dipilih → pelanggan
+  // penawaran yang BELUM DIPAKAI SO aktif. === Update #077 — backend kini
+  // hanya mengembalikan penawaran tanpa SO aktif (non-DIBATALKAN) — yang
+  // sudah terpakai tidak muncul lagi di dropdown (repeat order tetap bisa
+  // lewat tombol "Buat SO" di daftar penawaran). Saat dipilih → pelanggan
   // terisi & terkunci + seluruh item (barang master & item bebas) + harga
   // ditarik otomatis dari penawaran. ===
   const [penawaranOptions, setPenawaranOptions] = useState<PenawaranUntukSoItem[]>([]);
@@ -103,7 +106,10 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   // tarikan DIKUNCI (tidak bisa diedit/dihapus) dan tombol tambah baris
   // disembunyikan — data mengikuti dokumen sumber (pelanggan & item sudah
   // terkunci; mirror perilaku pelanggan yang sudah disabled). Lepas pilihan
-  // penawaran (tombol "Lepas") untuk kembali mengedit manual. ===
+  // penawaran (tombol "Lepas") untuk kembali mengedit manual.
+  // === Update #077 — KECUALI override NAMA ITEM: kolom "Nama item di
+  // dokumen" tetap aktif diedit meski baris terkunci — nama di SO/DO/
+  // invoice bisa mengikuti penamaan PO pelanggan (beda dari nama master). ===
   const lockDetail = isSales && penawaranLocked;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -212,9 +218,9 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
         });
     } else if (isCreate) {
       // === Update #032 — daftar penawaran untuk "Pilih Penawaran" (hanya
-      // mode buat SO baru). Hanya DRAFT/SELESAI yang dikembalikan endpoint
-      // (SELESAI tetap bisa — repeat order). Gagal memuat → pilihan kosong,
-      // SO manual tetap bisa. ===
+      // mode buat SO baru). === Update #077 — endpoint hanya mengembalikan
+      // penawaran yang BELUM dipakai SO aktif (yang sudah terpakai tidak
+      // muncul lagi). Gagal memuat → pilihan kosong, SO manual tetap bisa. ===
       api
         .get<PenawaranUntukSoItem[]>('/penjualan/penawaran/untuk-so?limit=200')
         .then((rows) => {
@@ -368,7 +374,9 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
         }
         // Update ASAHI #4: satuan otomatis terpilih dari master barang
         // (base_uom) — sejalan dengan auto-fill harga; user tetap bisa ganti manual.
-        return { ...line, barangId: value, satuanId: found?.satuanId || '', ...(hargaDefault ? { harga: hargaDefault } : {}) };
+        // === Update #077 — override nama item di-reset saat barang diganti
+        // (override lama milik barang lama; kosong = nama master barang baru). ===
+        return { ...line, barangId: value, satuanId: found?.satuanId || '', itemNama: '', ...(hargaDefault ? { harga: hargaDefault } : {}) };
       })
     );
 
@@ -722,8 +730,8 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
       label: `${p.noPenawaran}${p.revisiKe > 1 ? ` (Rev. ${p.revisiKe})` : ''}`,
       // === Update #047 — subtitle disederhanakan (versi lama menampilkan
       // "dipakai N× SO · sisa Rp … · repeat order/draft" yang membingungkan;
-      // penawaran yang sudah terpakai penuh kini tidak ditawarkan lagi oleh
-      // backend — jadi info pemakaian tidak diperlukan). ===
+      // penawaran yang sudah terpakai tidak ditawarkan lagi oleh backend
+      // #077 — jadi info pemakaian tidak diperlukan). ===
       subtitle: `${p.pelangganNama || '-'} · ${p.jumlahItem} item`
     }));
     if (penawaranDetail && !options.some((option) => option.id === penawaranDetail.id)) {
@@ -1094,7 +1102,11 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                           {!isSales && <TableHead className="min-w-32">Total Harga</TableHead>}
                           {!isSales && <TableHead className="min-w-44">Keterangan SO</TableHead>}
                           {!isSales && <TableHead className="min-w-36">Jenis Belanja</TableHead>}
-                          <TableHead>Aksi</TableHead>
+                          {/* === Update #077 — kolom Aksi DIHAPUS untuk Sales
+                            Order (permintaan user: baris SO hasil tarikan penawaran
+                            memang terkunci & kolomnya selalu kosong). Kolom Aksi
+                            (hapus baris) tetap ada untuk PO. === */}
+                          {!isSales && <TableHead>Aksi</TableHead>}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -1105,11 +1117,21 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                                 barang) / BEBAS (input nama item — jasa/custom,
                                 tidak di master barang). Ikon toggle di kiri
                                 kolom. Update #076 — kini berlaku untuk SO DAN
-                                PO (item bebas PO — teks bebas, mirror #032 SO). === */}
+                                PO (item bebas PO — teks bebas, mirror #032 SO).
+                                === Update #077 — toggle TIDAK ADA untuk baris
+                                hasil alur Detail ROP (ropItemId terisi): teks
+                                bebas hanya untuk item yang ditambah manual /
+                                PO tanpa ROP — baris ROP cukup edit NAMANYA
+                                (kolom nama di bawah dropdown), tanpa ganti mode. === */}
                               <div className="flex items-center gap-1">
-                                <Button variant="ghost" size="icon" className={line.bebas ? 'h-7 w-7 shrink-0 text-amber-600' : 'h-7 w-7 shrink-0 text-muted-foreground'} onClick={() => toggleLineMode(line.key)} disabled={disabled || lockDetail} title={line.bebas ? 'Item bebas (ketik manual — tidak di master barang, tidak menyentuh gudang). Klik untuk pilih dari master barang.' : 'Pilih dari master barang. Klik untuk ketik item bebas (jasa/custom — ketik bebas).'} aria-label={line.bebas ? 'Ganti ke mode master barang' : 'Ganti ke mode item bebas'}>
-                                  {line.bebas ? <Type className="h-3.5 w-3.5" /> : <Package className="h-3.5 w-3.5" />}
-                                </Button>
+                                {/* === Update #077 — toggle disembunyikan untuk baris
+                                  hasil alur Detail ROP (PO): teks bebas hanya
+                                  untuk item tambahan manual / PO tanpa ROP. === */}
+                                {(isSales || !line.ropItemId) && (
+                                  <Button variant="ghost" size="icon" className={line.bebas ? 'h-7 w-7 shrink-0 text-amber-600' : 'h-7 w-7 shrink-0 text-muted-foreground'} onClick={() => toggleLineMode(line.key)} disabled={disabled || lockDetail} title={line.bebas ? 'Item bebas (ketik manual — tidak di master barang, tidak menyentuh gudang). Klik untuk pilih dari master barang.' : 'Pilih dari master barang. Klik untuk ketik item bebas (jasa/custom — ketik bebas).'} aria-label={line.bebas ? 'Ganti ke mode master barang' : 'Ganti ke mode item bebas'}>
+                                    {line.bebas ? <Type className="h-3.5 w-3.5" /> : <Package className="h-3.5 w-3.5" />}
+                                  </Button>
+                                )}
                                 {line.bebas ? <Input aria-label={`Nama item bebas baris ${index + 1}`} placeholder="Nama item / jasa (bebas)" value={line.itemNama} onChange={(event) => updateLine(line.key, 'itemNama', event.target.value)} disabled={disabled || lockDetail} maxLength={200} /> : <SearchableDropdown className="min-w-0 flex-1" value={line.barangId} onValueChange={(value) => updateLine(line.key, 'barangId', value)} options={barangOptions} disabled={disabled || lockDetail} compact />}
                                 {/* Update #007: quick add barang langsung di baris (mode master saja — bebas tidak perlu master) */}
                                 {!line.bebas && !lockDetail && (
@@ -1127,6 +1149,18 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                                   />
                                 )}
                               </div>
+                              {/* === Update #077 — OVERRIDE NAMA ITEM untuk baris
+                                MASTER: SO (semua baris — nama di SO/DO/invoice
+                                boleh beda dari nama master barang demi
+                                mengikuti penamaan PO pelanggan saat menarik
+                                data dari penawaran) dan PO hasil alur Detail
+                                ROP (ropItemId). Tetap bisa diedit walaupun
+                                baris penawaran terkunci (lockDetail) — kosong
+                                = pakai nama master barang. Tidak muncul untuk
+                                baris bebas (namanya sudah teks bebas) maupun
+                                baris master PO manual (cukup ganti ke mode
+                                teks bebas bila perlu). === */}
+                              {!line.bebas && (isSales || !!line.ropItemId) && <Input aria-label={`Nama item di dokumen baris ${index + 1}`} placeholder="Nama item di dokumen (ops. — default: nama master)" className="mt-1 h-8 text-xs" value={line.itemNama} onChange={(event) => updateLine(line.key, 'itemNama', event.target.value)} disabled={disabled} maxLength={200} title={isSales ? 'Nama item yang tercetak di SO/DO/Invoice (mengikuti penamaan PO pelanggan). Kosong = nama master barang.' : 'Nama item yang tercetak di PO/Penerimaan/Invoice/LPPB (mengikuti penamaan pabrikan/supplier). Kosong = nama master barang.'} />}
                               {/* === Update #037 — chip jejak baris ROP sumber (khusus PO
                                 hasil alur Pembelian → Detail ROP → "Buat PO Draft").
                                 ropItemId round-trip diam-diam saat save (lihat
@@ -1202,15 +1236,19 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                                 <SearchableDropdown value={line.jenisPembelian || ''} onValueChange={(value) => updateLine(line.key, 'jenisPembelian', value)} options={JENIS_PEMBELIAN_OPTIONS} allOption={{ id: '', label: 'Tanpa kategori' }} placeholder="Tanpa kategori" disabled={disabled} compact />
                               </TableCell>
                             )}
-                            <TableCell>
-                              {/* Update #045 — tombol hapus baris disembunyikan saat
-                                baris hasil tarikan penawaran (data terkunci). */}
-                              {!lockDetail && (
-                                <Button variant="ghost" size="icon" disabled={disabled} onClick={() => setLines((prev) => prev.filter((item) => item.key !== line.key))} aria-label={`Hapus baris ${index + 1}`}>
-                                  <Trash2 className="h-4 w-4" />
-                                </Button>
-                              )}
-                            </TableCell>
+                            {/* === Update #077 — kolom Aksi hanya untuk PO (hapus
+                              baris); DIHAPUS untuk Sales Order. === */}
+                            {!isSales && (
+                              <TableCell>
+                                {/* Update #045 — tombol hapus baris disembunyikan saat
+                                    baris hasil tarikan penawaran (data terkunci). */}
+                                {!lockDetail && (
+                                  <Button variant="ghost" size="icon" disabled={disabled} onClick={() => setLines((prev) => prev.filter((item) => item.key !== line.key))} aria-label={`Hapus baris ${index + 1}`}>
+                                    <Trash2 className="h-4 w-4" />
+                                  </Button>
+                                )}
+                              </TableCell>
+                            )}
                           </TableRow>
                         ))}
                       </TableBody>
@@ -1269,7 +1307,9 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                       Nilai item: <span className="font-mono font-medium text-foreground">{formatOrderMoney(liveSubtotal, header.currency)}</span> · grand total (perkiraan): <span className="font-mono font-medium text-foreground">{formatOrderMoney(liveGrandTotal, header.currency)}</span> — SO nilai penuh tanpa PPN; DP bertahap & pelunasan lewat pembuatan Invoice (bisa berkali-kali) dengan field DP/Pelunasan.
                     </p>
                   )}
-                  <p className="text-xs text-muted-foreground">Baris bisa barang master (dropdown) atau ITEM BEBAS (klik ikon Type di kiri baris — jasa/custom, tidak masuk master barang; bisa difakturkan, bisa dikirim sebagai baris surat jalan tanpa stok).Grand total final dihitung ulang server saat disimpan. Jika detail diubah, seluruh daftar barang di atas akan menggantikan detail sebelumnya.{!isSales && ' Kolom PPh23 per baris: centang bila baris kena PPh23 dengan tarif tersendiri (mis. 2/4/6%) — baris tanpa centang mengikuti tarif dokumen pada kartu Pajak; total PPh23 dokumen = jumlah seluruh baris.'}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Baris bisa barang master (dropdown) atau ITEM BEBAS (klik ikon Type di kiri baris — jasa/custom, tidak masuk master barang; bisa difakturkan, bisa dikirim sebagai baris surat jalan tanpa stok).{isSales ? ' Kolom "Nama item di dokumen" (bawah dropdown) opsional — isi bila nama di SO/DO/Invoice perlu mengikuti penamaan di PO pelanggan (beda dari nama master); kosong = nama master.' : ' Baris hasil alur Detail ROP (chip "dari ROP") tidak punya mode teks bebas — edit namanya lewat kolom "Nama item di dokumen" di bawah dropdown; teks bebas hanya untuk item yang ditambah manual.'}Grand total final dihitung ulang server saat disimpan. Jika detail diubah, seluruh daftar barang di atas akan menggantikan detail sebelumnya.{!isSales && ' Kolom PPh23 per baris: centang bila baris kena PPh23 dengan tarif tersendiri (mis. 2/4/6%) — baris tanpa centang mengikuti tarif dokumen pada kartu Pajak; total PPh23 dokumen = jumlah seluruh baris.'}
+                  </p>
                 </div>
                 <div className="space-y-3">
                   <Label>Biaya Tambahan</Label>
