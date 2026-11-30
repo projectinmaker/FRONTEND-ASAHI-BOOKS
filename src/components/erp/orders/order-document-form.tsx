@@ -109,8 +109,17 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   // penawaran (tombol "Lepas") untuk kembali mengedit manual.
   // === Update #077 — KECUALI override NAMA ITEM: kolom "Nama item di
   // dokumen" tetap aktif diedit meski baris terkunci — nama di SO/DO/
-  // invoice bisa mengikuti penamaan PO pelanggan (beda dari nama master). ===
-  const lockDetail = isSales && penawaranLocked;
+  // invoice bisa mengikuti penamaan PO pelanggan (beda dari nama master).
+  // === Update #078 — LOCK DETAL DIHAPUS (permintaan user: "tarikan item
+  // dari penawaran ke saat dibuat SO itemnya masih belum bisa diedit"):
+  // baris hasil tarikan penawaran kini BEBAS DIEDIT — qty, harga, diskon,
+  // satuan, ganti barang/master↔bebas, tambah baris, hapus baris, biaya
+  // tambahan — persis baris manual. Pelanggan tetap terkunci (mengikuti
+  // penawaran terpilih) dan `penawaranId` tetap terkirim saat simpan,
+  // jadi jejak sumber & hitungan repeat order tidak berubah. Variabel
+  // dipertahankan bernilai konstan false supaya seluruh gating lama
+  // (#045) menjadi no-op — mudah dibaca diff-nya. ===
+  const lockDetail = false;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -444,8 +453,10 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
       // penuh tanpa PPN", "Update #042") yang membingungkan user. ===
       if (!opts?.silent) {
         const nBaris = (p.details || []).length;
+        // === Update #078 — toast kini menyebut eksplisit bahwa baris hasil
+        // tarikan BEBAS DIEDIT (lock #045 sudah dihapus). ===
         toast.success(`Data penawaran ${p.noPenawaran}${rev} berhasil ditarik`, {
-          description: `${nBaris} baris item terisi otomatis. Periksa kembali isian sebelum menyimpan SO.`
+          description: `${nBaris} baris item terisi otomatis — bebas diedit (qty, harga, diskon, hapus/tambah baris). Periksa kembali isian sebelum menyimpan SO.`
         });
       }
     } catch (e) {
@@ -864,6 +875,9 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                   Dipilih → pelanggan terkunci + item/harga/biaya ditarik
                   otomatis dari penawaran (repeat order: SELESAI tetap bisa
                   dipilih lagi — tiap SO dapat nomor sendiri).
+                  === Update #078 — baris hasil tarikan kini BEBAS DIEDIT
+                  (qty/harga/diskon/satuan/hapus/tambah; lock #045 dihapus);
+                  hanya pelanggan yang tetap mengikuti penawaran. ===
                   ════════════════════════════════════════════════════════ */}
                 {isSales && isCreate && (
                   <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50/40 p-4">
@@ -1105,8 +1119,11 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                           {/* === Update #077 — kolom Aksi DIHAPUS untuk Sales
                             Order (permintaan user: baris SO hasil tarikan penawaran
                             memang terkunci & kolomnya selalu kosong). Kolom Aksi
-                            (hapus baris) tetap ada untuk PO. === */}
-                          {!isSales && <TableHead>Aksi</TableHead>}
+                            (hapus baris) tetap ada untuk PO.
+                            === Update #078 — DIBATALKAN: baris SO kini bebas
+                            diedit (lock #045/#077 dihapus), jadi kolom Aksi
+                            (hapus baris) DIPULIHKAN juga untuk Sales Order. === */}
+                          <TableHead>Aksi</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
@@ -1237,18 +1254,21 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                               </TableCell>
                             )}
                             {/* === Update #077 — kolom Aksi hanya untuk PO (hapus
-                              baris); DIHAPUS untuk Sales Order. === */}
-                            {!isSales && (
-                              <TableCell>
-                                {/* Update #045 — tombol hapus baris disembunyikan saat
-                                    baris hasil tarikan penawaran (data terkunci). */}
-                                {!lockDetail && (
-                                  <Button variant="ghost" size="icon" disabled={disabled} onClick={() => setLines((prev) => prev.filter((item) => item.key !== line.key))} aria-label={`Hapus baris ${index + 1}`}>
-                                    <Trash2 className="h-4 w-4" />
-                                  </Button>
-                                )}
-                              </TableCell>
-                            )}
+                              baris); DIHAPUS untuk Sales Order.
+                              === Update #078 — DIPULIHKAN untuk Sales Order:
+                              baris hasil tarikan penawaran kini bebas diedit,
+                              jadi hapus baris harus tersedia juga di SO. === */}
+                            <TableCell>
+                              {/* Update #045 — tombol hapus baris disembunyikan saat
+                                  baris hasil tarikan penawaran (data terkunci).
+                                  Update #078 — gating lockDetail kini selalu false
+                                  (baris bebas diedit) → tombol selalu tersedia. */}
+                              {!lockDetail && (
+                                <Button variant="ghost" size="icon" disabled={disabled} onClick={() => setLines((prev) => prev.filter((item) => item.key !== line.key))} aria-label={`Hapus baris ${index + 1}`}>
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              )}
+                            </TableCell>
                           </TableRow>
                         ))}
                       </TableBody>

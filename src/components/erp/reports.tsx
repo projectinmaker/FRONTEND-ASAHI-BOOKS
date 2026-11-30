@@ -60,6 +60,31 @@ function getToday(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+// === Update #078 — preset periode cepat untuk SEMUA laporan ber-rentang ===
+// (Bulan Ini / 7 / 30 / 90 hari terakhir — permintaan user: laporan pun kini
+// punya filter cepat di samping Dari–Sampai yang sudah ada).
+function getLastNDays(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - (n - 1));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+interface ReportPreset {
+  key: string;
+  label: string;
+  dari: string;
+  sampai: string;
+}
+
+function reportPresetOptions(): ReportPreset[] {
+  return [
+    { key: 'bulan-ini', label: 'Bulan Ini', dari: getFirstDayOfMonth(), sampai: getToday() },
+    { key: '7-hari', label: '7 Hari Terakhir', dari: getLastNDays(7), sampai: getToday() },
+    { key: '30-hari', label: '30 Hari Terakhir', dari: getLastNDays(30), sampai: getToday() },
+    { key: '90-hari', label: '90 Hari Terakhir', dari: getLastNDays(90), sampai: getToday() }
+  ];
+}
+
 // ─── Local types for raw snake_case responses ─────────────────────────────
 
 interface MutasiRawTransaksi {
@@ -147,8 +172,35 @@ function ReportActions({ reportName = 'laporan' }: { reportName?: string }) {
 // ─── Shared: Date Range Filter ─────────────────────────────────────────────
 
 function DateRangeFilter({ dari, sampai, onDariChange, onSampaiChange, onSubmit, loading }: { dari: string; sampai: string; onDariChange: (v: string) => void; onSampaiChange: (v: string) => void; onSubmit: () => void; loading: boolean }) {
+  // === Update #078 — chip preset cepat: Bulan Ini / 7 / 30 / 90 hari
+  // terakhir. Klik preset hanya mengganti tanggal (state parents); fetch
+  // ulang otomatis lewat effect [fetchData] — parents kini refetch saat
+  // dari/sampai berubah, jadi preset langsung terlihat tanpa klik
+  // "Tampilkan". Tombol Tampilkan tetap ada untuk re-run manual. ===
+  const presets = reportPresetOptions();
+  const activeKey = presets.find((p) => p.dari === dari && p.sampai === sampai)?.key;
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-4">
+      <div className="flex flex-col gap-1.5">
+        <Label className="text-xs font-medium text-muted-foreground">Periode</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {presets.map((p) => (
+            <Button
+              key={p.key}
+              type="button"
+              size="sm"
+              variant={activeKey === p.key ? 'default' : 'outline'}
+              className="h-8 text-xs"
+              disabled={loading}
+              onClick={() => {
+                onDariChange(p.dari);
+                onSampaiChange(p.sampai);
+              }}>
+              {p.label}
+            </Button>
+          ))}
+        </div>
+      </div>
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs font-medium text-muted-foreground">Dari Tanggal</Label>
         <Input type="date" value={dari} onChange={(e) => onDariChange(e.target.value)} className="w-44" />
@@ -275,9 +327,13 @@ function LabaRugiReport() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   // ── M-02 (Update #7): section & total baru dari backend ──
   // `pendapatanLain` = akun pendapatan report_group OTHER_INCOME (bunga, pendapatan
@@ -781,9 +837,13 @@ function ArusKasReport() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   const belumDiklasifikasi = data?.belumDiklasifikasikan;
   const jumlahJurnalBelumDiklasifikasi = data?.jumlahJurnalBelumDiklasifikasi ?? 0;
@@ -916,11 +976,22 @@ function BukuBesarReport() {
     fetchCOA();
   }, [fetchCOA]);
 
+  // === Update #078 — auto-fetch saat akun/dari/sampai berubah (preset
+  // periode langsung tampil). Guard: minimal akun terpilih + tanggal
+  // terisi lengkap — tidak fetch (dan tidak memunculkan toast error
+  // "Pilih akun") saat dropdown COA selesai dimuat. ===
+  useEffect(() => {
+    if (akunId && dari && sampai) fetchData();
+  }, [fetchData]);
+
   const dropdownOptions = coaOptions.map((c) => ({
     id: c.id,
     label: `${c.kode} — ${c.nama}`,
     subtitle: `${c.header} · ${c.tingkat}`
   }));
+
+  // === Update #078 — preset periode mana yang aktif (chip disorot). ===
+  const activePresetKey = reportPresetOptions().find((p) => p.dari === dari && p.sampai === sampai)?.key;
 
   return (
     <div className="space-y-4">
@@ -928,6 +999,28 @@ function BukuBesarReport() {
         <div className="flex flex-col gap-1.5 flex-1 min-w-[240px]">
           <Label className="text-xs font-medium text-muted-foreground">Akun Perkiraan</Label>
           <SearchableDropdown value={akunId} onValueChange={setAkunId} options={dropdownOptions} placeholder="Pilih akun..." loading={coaLoading} disabled={coaLoading} />
+        </div>
+        {/* === Update #078 — preset periode cepat (Bulan Ini / 7 / 30 / 90
+            hari terakhir) — mirror chip di DateRangeFilter. === */}
+        <div className="flex flex-col gap-1.5">
+          <Label className="text-xs font-medium text-muted-foreground">Periode</Label>
+          <div className="flex flex-wrap gap-1.5">
+            {reportPresetOptions().map((p) => (
+              <Button
+                key={p.key}
+                type="button"
+                size="sm"
+                variant={activePresetKey === p.key ? 'default' : 'outline'}
+                className="h-8 text-xs"
+                disabled={loading || coaLoading}
+                onClick={() => {
+                  setDari(p.dari);
+                  setSampai(p.sampai);
+                }}>
+                {p.label}
+              </Button>
+            ))}
+          </div>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label className="text-xs font-medium text-muted-foreground">Dari Tanggal</Label>
@@ -1069,9 +1162,13 @@ function MutasiKasReport() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   return (
     <div className="space-y-4">
@@ -1170,9 +1267,13 @@ function MutasiBankReport() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   return (
     <div className="space-y-4">
@@ -1271,9 +1372,13 @@ function RekapKasBankReport() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   // B-03: field API (saldoAwal/totalMasuk/totalKeluar/saldoAkhir) dikirim sebagai string
   // Decimal — reduce tanpa Number() menyebabkan konkatenasi string pada baris Total.
@@ -1392,9 +1497,13 @@ function NeracaSaldoReport() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   // Selisih dikirim backend sebagai string Decimal — koersi agar cek balance tidak selalu false.
   const isBalanced = data ? Number(data.selisih) === 0 : true;
@@ -1505,9 +1614,13 @@ function PerubahanModalReport() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   return (
     <div className="space-y-4">
@@ -1907,9 +2020,13 @@ function RekapPpnReport() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   const total = data?.total;
 
@@ -2051,9 +2168,13 @@ function RekapPph23Report() {
     }
   }, [dari, sampai, registerExport]);
 
+  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
+  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
+  // masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
 
   return (
     <div className="space-y-4">

@@ -246,6 +246,13 @@ function DokumenTerhapusTable({ refreshKey }: { refreshKey?: number }) {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
+  // === Update #078 — filter rentang tanggal hapus (dari–sampai). Backend
+  // sudah mendukung param `tanggalMulai`/`tanggalSampai` sejak awal, tapi
+  // frontend belum pernah meng-expose input-nya (permintaan user: semua
+  // laporan punya filter dari tanggal sampai tanggal). Kosong = semua
+  // tanggal (perilaku lama). ===
+  const [dari, setDari] = useState('');
+  const [sampai, setSampai] = useState('');
 
   // Detail dialog
   const [detail, setDetail] = useState<DeletedDocumentLogDetailResponse | null>(null);
@@ -266,6 +273,9 @@ function DokumenTerhapusTable({ refreshKey }: { refreshKey?: number }) {
       const params = new URLSearchParams({ skip: String(skip), limit: String(PAGE_SIZE) });
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (typeFilter !== 'ALL') params.set('documentType', typeFilter);
+      // === Update #078 — rentang tanggal hapus (backend: tanggalMulai/tanggalSampai). ===
+      if (dari) params.set('tanggalMulai', dari);
+      if (sampai) params.set('tanggalSampai', sampai);
       const res = await api.get<DeletedDocumentLogListResponse>(`/histori/dokumen-terhapus?${params.toString()}`);
       setData(res.data);
       setTotal(res.total);
@@ -276,7 +286,7 @@ function DokumenTerhapusTable({ refreshKey }: { refreshKey?: number }) {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, typeFilter, skip]);
+  }, [debouncedSearch, typeFilter, skip, dari, sampai]);
 
   useEffect(() => {
     fetchData();
@@ -327,6 +337,32 @@ function DokumenTerhapusTable({ refreshKey }: { refreshKey?: number }) {
                 ))}
               </SelectContent>
             </Select>
+          </div>
+          {/* === Update #078 — filter tanggal hapus dari–sampai (kosong =
+              semua tanggal). Mengubah tanggal mereset ke halaman 1. === */}
+          <div className="w-full sm:w-44 space-y-1">
+            <Label className="text-xs text-muted-foreground">Dari Tanggal</Label>
+            <Input
+              type="date"
+              value={dari}
+              onChange={(e) => {
+                setDari(e.target.value);
+                setSkip(0);
+              }}
+              max={sampai || undefined}
+            />
+          </div>
+          <div className="w-full sm:w-44 space-y-1">
+            <Label className="text-xs text-muted-foreground">Sampai Tanggal</Label>
+            <Input
+              type="date"
+              value={sampai}
+              onChange={(e) => {
+                setSampai(e.target.value);
+                setSkip(0);
+              }}
+              min={dari || undefined}
+            />
           </div>
         </CardContent>
       </Card>

@@ -6,7 +6,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
-import { CalendarDays, RefreshCw, TrendingUp, TrendingDown, DollarSign, ArrowUpRight, ArrowDownRight, Package, Clock, Scale, AlertTriangle, CheckCircle2, ChevronRight, Info, Factory, ShoppingCart } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { RefreshCw, TrendingUp, DollarSign, ArrowUpRight, ArrowDownRight, Package, Clock, Scale, AlertTriangle, CheckCircle2, ChevronRight, Info, Factory, ShoppingCart, CalendarRange } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line } from 'recharts';
 import { api, ApiError } from '@/lib/api';
 import { formatRp as formatRpIDR } from '@/lib/money';
@@ -37,6 +39,87 @@ function todayStr(): string {
   // menurut zona waktu pengguna (WIB), bukan tanggal UTC.
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// === Update #078 — FILTER RENTANG TANGGAL DASHBOARD (dari–sampai) ===
+// Backend /dashboard/summary kini menerima `dari` & `sampai` (pola sama
+// dengan /laporan/laba-rugi) sehingga transaksi di tanggal/bulan lain
+// terbaca — sebelumnya widget dipatok bulan kalender "hari ini" sehingga
+// pendapatan/penerimaan/beban tampil 0 saat transaksi berbeda tanggal.
+// Tersedia juga preset cepat: Bulan Ini / 7 / 30 / 90 hari terakhir.
+// ══════════════════════════════════════════════════════════════════
+
+function firstDayOfMonthStr(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+}
+
+/** Rentang N hari terakhir inklusif (dari = hari ini − (N−1)). */
+function lastNDaysStr(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - (n - 1));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+type PeriodePreset = 'bulan-ini' | '7-hari' | '30-hari' | '90-hari' | 'kustom';
+
+interface DashboardPeriode {
+  dari: string;
+  sampai: string;
+}
+
+/** Preset periode cepat Update #078 (label + rentangnya hari ini). */
+function presetOptions(): { key: PeriodePreset; label: string; range: DashboardPeriode }[] {
+  return [
+    { key: 'bulan-ini', label: 'Bulan Ini', range: { dari: firstDayOfMonthStr(), sampai: todayStr() } },
+    { key: '7-hari', label: '7 Hari Terakhir', range: { dari: lastNDaysStr(7), sampai: todayStr() } },
+    { key: '30-hari', label: '30 Hari Terakhir', range: { dari: lastNDaysStr(30), sampai: todayStr() } },
+    { key: '90-hari', label: '90 Hari Terakhir', range: { dari: lastNDaysStr(90), sampai: todayStr() } }
+  ];
+}
+
+/** Preset mana yang sedang aktif (chip disorot) berdasarkan rentang terpasang. */
+function detectPreset(applied: DashboardPeriode): PeriodePreset {
+  const hit = presetOptions().find((p) => p.range.dari === applied.dari && p.range.sampai === applied.sampai);
+  return hit ? hit.key : 'kustom';
+}
+
+/** Bar filter periode dashboard — mirror komponen DateRangeFilter di modul
+ *  Laporan (dua input tanggal + tombol Tampilkan) + chip preset cepat. */
+function DashboardPeriodeFilter({ dari, sampai, applied, loading, onDariChange, onSampaiChange, onPreset, onApply }: { dari: string; sampai: string; applied: DashboardPeriode; loading: boolean; onDariChange: (v: string) => void; onSampaiChange: (v: string) => void; onPreset: (range: DashboardPeriode) => void; onApply: () => void }) {
+  const activePreset = detectPreset(applied);
+  const presets = presetOptions();
+  return (
+    <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-4">
+      <div className="flex flex-col gap-1.5">
+        <Label className="text-xs font-medium text-muted-foreground">Periode</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {presets.map((p) => (
+            <Button key={p.key} type="button" size="sm" variant={activePreset === p.key ? 'default' : 'outline'} className="h-8 text-xs" disabled={loading} onClick={() => onPreset(p.range)}>
+              {p.label}
+            </Button>
+          ))}
+          {activePreset === 'kustom' && (
+            <Badge variant="outline" className="h-8 rounded-md border-primary/40 bg-primary/5 px-2.5 text-xs font-medium text-primary">
+              <CalendarRange className="mr-1 h-3 w-3" /> Kustom
+            </Badge>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label className="text-xs font-medium text-muted-foreground">Dari Tanggal</Label>
+        <Input type="date" value={dari} onChange={(e) => onDariChange(e.target.value)} className="w-44" disabled={loading} />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label className="text-xs font-medium text-muted-foreground">Sampai Tanggal</Label>
+        <Input type="date" value={sampai} onChange={(e) => onSampaiChange(e.target.value)} className="w-44" disabled={loading} />
+      </div>
+      <Button onClick={onApply} disabled={loading || !dari || !sampai} size="sm">
+        {loading ? 'Memuat...' : 'Tampilkan'}
+      </Button>
+    </div>
+  );
 }
 
 // ─── Skeletons ─────────────────────────────────────────────────────────────
@@ -496,6 +579,13 @@ export default function Dashboard() {
   const [data, setData] = useState<DashboardSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // === Update #078 — filter rentang tanggal dashboard (dari–sampai) + preset.
+  // `dari`/`sampai` = nilai input; `applied` = rentang yang benar-benar
+  // dipakai fetch (preset & tombol Tampilkan menerapkannya eksplisit supaya
+  // fetch tidak membaca state basi saat setState belum ter-commit). ===
+  const [dari, setDari] = useState(firstDayOfMonthStr());
+  const [sampai, setSampai] = useState(todayStr());
+  const [applied, setApplied] = useState<DashboardPeriode>({ dari: firstDayOfMonthStr(), sampai: todayStr() });
   // Update #018 — permission user → widget tampil sesuai role
   const can = useAccessStore((s) => s.can);
 
@@ -507,12 +597,18 @@ export default function Dashboard() {
   const showProduksi = can(WIDGET_PERM.produksi);
   const showPembelian = can(WIDGET_PERM.pembelian);
 
-  const fetchDashboard = async () => {
+  // === Update #078 — fetch membawa `dari` & `sampai` ke backend (widget
+  // periode mengikuti rentang; widget as-of berpatok ke akhir rentang).
+  // `range` eksplisit dipakai preset/Tampilkan; tanpa argumen memakai
+  // `applied` terakhir (dipakai efek mount + tombol Refresh). ===
+  const fetchDashboard = async (range?: DashboardPeriode) => {
+    const r = range ?? applied;
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get<DashboardSummaryResponse>(`/dashboard/summary?tanggal=${todayStr()}`);
+      const res = await api.get<DashboardSummaryResponse>(`/dashboard/summary?tanggal=${todayStr()}&dari=${r.dari}&sampai=${r.sampai}`);
       setData(res);
+      setApplied(r);
     } catch (err) {
       if (err instanceof ApiError) setError(err.detail);
       else setError('Gagal memuat data dashboard');
@@ -540,19 +636,38 @@ export default function Dashboard() {
           <p className="text-muted-foreground mt-1 text-sm">Ringkasan bisnis perusahaan</p>
         </div>
         <div className="flex flex-wrap items-end justify-end gap-2">
-          <Button variant="outline" size="sm" className="gap-2" onClick={fetchDashboard} disabled={loading}>
+          <Button variant="outline" size="sm" className="gap-2" onClick={() => fetchDashboard()} disabled={loading}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
         </div>
       </div>
 
+      {/* === Update #078 — filter periode dashboard: rentang dari–sampai
+          (mirror Laporan Laba/Rugi) + preset Bulan Ini / 7 / 30 / 90 hari
+          terakhir. Widget keuangan (laba/rugi, cashflow, beban, margin)
+          mengikuti rentang; widget as-of berpatok ke akhir rentang. === */}
+      <DashboardPeriodeFilter
+        dari={dari}
+        sampai={sampai}
+        applied={applied}
+        loading={loading}
+        onDariChange={setDari}
+        onSampaiChange={setSampai}
+        onPreset={(range) => {
+          setDari(range.dari);
+          setSampai(range.sampai);
+          void fetchDashboard(range);
+        }}
+        onApply={() => void fetchDashboard({ dari, sampai })}
+      />
+
       {/* Error state */}
       {error && !loading && (
         <Card className="border-destructive">
           <CardContent className="p-4">
             <p className="text-sm text-destructive font-medium">{error}</p>
-            <Button variant="outline" size="sm" className="mt-2" onClick={fetchDashboard}>
+            <Button variant="outline" size="sm" className="mt-2" onClick={() => fetchDashboard()}>
               Coba Lagi
             </Button>
           </CardContent>
@@ -577,6 +692,11 @@ export default function Dashboard() {
                     </CardTitle>
                     {data.labaRugi.labaBersih >= 0 ? <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100">Laba</Badge> : <Badge className="bg-red-100 text-red-700 hover:bg-red-100">Rugi</Badge>}
                   </div>
+                  {/* === Update #078 — tampilkan periode rentang aktif (dulu
+                      tersirat "bulan ini" tanpa info tanggal). === */}
+                  <CardDescription className="text-xs">
+                    Periode: {formatDate(applied.dari)} — {formatDate(applied.sampai)}
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-2">
@@ -623,6 +743,10 @@ export default function Dashboard() {
                     <DollarSign className="h-4 w-4" />
                     Cashflow
                   </CardTitle>
+                  {/* === Update #078 — periode rentang aktif (dari–sampai). === */}
+                  <CardDescription className="text-xs">
+                    Periode: {formatDate(applied.dari)} — {formatDate(applied.sampai)}
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-2">
@@ -672,7 +796,9 @@ export default function Dashboard() {
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base">Beban Biaya</CardTitle>
-                  <CardDescription className="text-xs">Rincian beban operasional bulan ini</CardDescription>
+                  <CardDescription className="text-xs">
+                    Rincian beban operasional — {formatDate(applied.dari)} s/d {formatDate(applied.sampai)}
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="h-[200px]">
@@ -692,7 +818,9 @@ export default function Dashboard() {
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base">Beban Biaya</CardTitle>
-                  <CardDescription className="text-xs">Rincian beban operasional bulan ini</CardDescription>
+                  <CardDescription className="text-xs">
+                    Rincian beban operasional — {formatDate(applied.dari)} s/d {formatDate(applied.sampai)}
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="flex h-[160px] items-center justify-center">
