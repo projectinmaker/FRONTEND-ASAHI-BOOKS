@@ -150,7 +150,11 @@ export const DOC_TITLE_FONT_SIZE = 25;
 
 // ─── PDF Generation Utility ────────────────────────────────────────────────
 
-export async function generatePDF(elementId: string, filename: string) {
+// === Update #080 — parameter opsional `options.orientation`: export
+// daftar/tabel lebar (mis. Daftar Pesanan Pembelian, 7 kolom) dirender
+// A4 LANDSCAPE supaya kolom tidak terlalu menyempit. Default 'portrait'
+// (perilaku lama — semua dokumen cetak tidak terdampak). ===
+export async function generatePDF(elementId: string, filename: string, options?: { orientation?: 'portrait' | 'landscape' }) {
   const element = document.getElementById(elementId);
   if (!element) return;
 
@@ -168,7 +172,7 @@ export async function generatePDF(elementId: string, filename: string) {
   });
 
   const pdf = new jsPDF({
-    orientation: 'portrait',
+    orientation: options?.orientation ?? 'portrait',
     unit: 'mm',
     format: 'a4'
   });

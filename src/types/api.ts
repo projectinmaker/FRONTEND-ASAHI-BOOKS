@@ -2283,6 +2283,23 @@ export interface PurchaseOrderResponse {
   biayaTambahan: TransaksiBiayaResponse[];
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// === Update #080 — baris export daftar Pesanan Pembelian (Excel & PDF). ===
+// Satu baris = satu ITEM PO (flat, header PO diulang per item). Dipakai
+// endpoint /pembelian/purchase-order/export-rows (JSON → render PDF FE).
+// Kolom mengikuti contoh legacy user: keterangan = nomor SO baris (fallback
+// keterangan header PO); deskripsiBarang = nama barang / item bebas snapshot.
+// ═══════════════════════════════════════════════════════════════════════════
+export interface PoExportRow {
+  noPesanan: string;
+  tglPesan: string | null;
+  tglPermintaan: string | null;
+  namaPemasok: string;
+  keterangan: string;
+  deskripsiBarang: string;
+  qtyDipesan: number;
+}
+
 export interface PurchaseInvoiceDetailCreate {
   satuanId?: string | null;
   // === Update #076 — barangId OPSIONAL (item bebas dari baris PO bebas): ===

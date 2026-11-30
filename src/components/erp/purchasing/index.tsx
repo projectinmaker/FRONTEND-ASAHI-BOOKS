@@ -37,13 +37,15 @@ import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Checkbox } from '@/components/ui/checkbox';
-import { FileText, Package, Receipt, RotateCcw, Plus, Trash2, ShoppingCart, TrendingDown, Search, ChevronLeft, ChevronRight, Loader2, Pencil, Info, Printer, CheckCircle2, Link2, Unlink, Undo2, Lock } from 'lucide-react';
-import { formatRp, formatDate } from '@/lib/pdf-utils';
+import { FileText, Package, Receipt, RotateCcw, Plus, Trash2, ShoppingCart, TrendingDown, Search, ChevronLeft, ChevronRight, Loader2, Pencil, Info, Printer, CheckCircle2, Link2, Unlink, Undo2, Lock, FileSpreadsheet, FileDown } from 'lucide-react';
+import { formatRp, formatDate, generatePDF } from '@/lib/pdf-utils';
 // Update #4 — auto-fill alamat & field terkait dari master saat supplier dipilih
 import { findPartyMaster, AUTOFILL_HINT } from '@/lib/party-autofill';
 // Update #007 — quick add master data langsung dari form transaksi
 import { QuickAddSupplierButton, QuickAddGudangButton, QuickAddBarangButton, QuickAddSatuanButton, toSupplierDropdown, toBarangDropdown, satuanFromBarang } from '@/components/erp/quick-add';
-import { api, ApiError, PaginatedResponse } from '@/lib/api';
+import { api, ApiError, PaginatedResponse, downloadFile } from '@/lib/api';
+// === Update #080 — identitas perusahaan untuk kop export PDF daftar PO. ===
+import { useCompanyInfo } from '@/store/company-store';
 import { useDefaultTaxRates } from '@/lib/use-default-rates';
 import { trimDecimalString } from '@/lib/money';
 import { toast } from 'sonner';
@@ -55,7 +57,7 @@ import { LppbTab, LppbForm } from '@/components/erp/purchasing/lppb';
 // dipakai modul lain (kas-bank/persediaan/produksi/aset + Antrean Persetujuan). ===
 import { StatusPembayaranBadge } from '@/components/erp/pelunasan/status-badge';
 import { useInvoiceSaldos } from '@/lib/use-invoice-saldos';
-import type { PurchaseOrderResponse, PurchaseOrderSisaResponse, PurchaseOrderCreate, PurchaseOrderUpdate, PurchaseOrderDetailCreate, PenerimaanBarangResponse, PenerimaanBarangCreate, PenerimaanBarangUpdate, PenerimaanBarangDetailCreate, PurchaseInvoiceResponse, PurchaseInvoiceCreate, PurchaseInvoiceUpdate, PurchaseInvoiceDetailCreate, PurchaseReturResponse, PurchaseReturCreate, PurchaseReturUpdate, PurchaseReturDetailCreate, SupplierDropdown, BarangDropdown, BarangResponse, SatuanResponse, GudangResponse, TransaksiBiayaCreate, HardDeleteResponse } from '@/types/api';
+import type { PurchaseOrderResponse, PurchaseOrderSisaResponse, PurchaseOrderCreate, PurchaseOrderUpdate, PurchaseOrderDetailCreate, PenerimaanBarangResponse, PenerimaanBarangCreate, PenerimaanBarangUpdate, PenerimaanBarangDetailCreate, PurchaseInvoiceResponse, PurchaseInvoiceCreate, PurchaseInvoiceUpdate, PurchaseInvoiceDetailCreate, PurchaseReturResponse, PurchaseReturCreate, PurchaseReturUpdate, PurchaseReturDetailCreate, SupplierDropdown, BarangDropdown, BarangResponse, SatuanResponse, GudangResponse, TransaksiBiayaCreate, HardDeleteResponse, PoExportRow } from '@/types/api';
 import { HardDeleteCancelDialog } from '@/components/erp/hard-delete-cancel-dialog';
 
 // === Update #066 — menu LPPB & Penerimaan pindah ke modul Persediaan (setelah
@@ -1010,7 +1012,12 @@ function PoPenerimaanPanel({ list, loading, checkedIds, onToggle, onRefresh, onB
       ) : list.length === 0 ? (
         <div className="rounded-md border border-amber-200 bg-amber-50 p-3 space-y-2">
           <p className="text-xs font-medium text-amber-800">PO ini belum ada Penerimaan Barang.</p>
-          <p className="text-[11px] leading-relaxed text-amber-700">Bila barang sudah/sedang diterima, buat Penerimaan dulu — invoice akan otomatis terhubung ke penerimaannya (wajib saat mode GRNI aktif: invoice bisa diposting setelah penerimaan selesai &amp; terhubung).</p>
+          {/* === Update #080 — teks diperbarui: invoice langsung dari PO kini
+              BOLEH tanpa menunggu Penerimaan (backend #080 tidak lagi
+              menolak invoice tanpa receipt — posting direct D Pembelian /
+              K Utang). Penerimaan tetap disarankan bila barang sudah datang
+              supaya stok tercatat & ter-link otomatis. === */}
+          <p className="text-[11px] leading-relaxed text-amber-700">Invoice boleh langsung dibuat dari PO tanpa menunggu Penerimaan. Bila barang sudah/sedang diterima, buat Penerimaan dulu agar stok tercatat &amp; invoice otomatis terhubung ke penerimaannya.</p>
           <Button type="button" size="sm" variant="outline" className="h-7 border-amber-300 text-amber-800 hover:bg-amber-100" onClick={onBuatPenerimaan}>
             <Plus className="mr-1 h-3.5 w-3.5" /> Buat Penerimaan dari PO Ini
           </Button>
@@ -1061,7 +1068,7 @@ function PoPenerimaanPanel({ list, loading, checkedIds, onToggle, onRefresh, onB
               </TableBody>
             </Table>
           </div>
-          <p className="text-[11px] text-muted-foreground">Mode GRNI: invoice bisa diposting setelah ada penerimaan yang selesai &amp; terhubung ke invoice ini.</p>
+          <p className="text-[11px] text-muted-foreground">Invoice bisa diposting kapan saja (Penerimaan opsional — sejak #080); hubungkan penerimaan yang selesai untuk sinkronisasi status PO.</p>
         </div>
       )}
     </div>
@@ -3469,6 +3476,70 @@ function PesananTab({ supplierOptions, barangOptions, refreshKey }: { supplierOp
     [finalizingId, fetchData]
   );
 
+  // ═══════════════════════════════════════════════════════════════════════
+  // === Update #080 — EXPORT DAFTAR PESANAN PEMBELIAN (Excel + PDF). ===
+  // Permintaan user: export di Pesanan Pembelian dengan output lengkap
+  // (No Pesanan, Tanggal, Supplier, uraian item per baris, keterangan dari
+  // SO yang mana) — untuk PDF dan Excel. Satu baris = satu item PO (flat).
+  // - Excel  : GET /pembelian/purchase-order/export (openpyxl, downloadFile).
+  // - PDF    : GET /pembelian/purchase-order/export-rows (JSON) → tabel
+  //            dirender off-screen → generatePDF A4 LANDSCAPE (jsPDF).
+  // Filter yang diekspor = filter aktif halaman (search/status/supplier/
+  // rentang tanggal) — hasil export sama dengan apa yang dilihat user. ===
+  // ═══════════════════════════════════════════════════════════════════════
+  const [exportBusy, setExportBusy] = useState<'excel' | 'pdf' | null>(null);
+  // Baris untuk render off-screen PDF (non-null hanya selama generate).
+  const [pdfRows, setPdfRows] = useState<PoExportRow[] | null>(null);
+  const company = useCompanyInfo();
+
+  const exportParams = useMemo(() => {
+    const params = new URLSearchParams();
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (statusFilter && statusFilter !== 'ALL') params.set('status', statusFilter);
+    if (supplierFilter) params.set('supplier_id', supplierFilter);
+    if (dateFrom) params.set('tanggal_from', dateFrom);
+    if (dateTo) params.set('tanggal_to', dateTo);
+    return params;
+  }, [debouncedSearch, statusFilter, supplierFilter, dateFrom, dateTo]);
+
+  const handleExportExcel = useCallback(async () => {
+    if (exportBusy) return;
+    setExportBusy('excel');
+    try {
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const name = await downloadFile(`/pembelian/purchase-order/export?${exportParams}`, `pesanan-pembelian-${stamp}.xlsx`);
+      toast.success(`Export Excel tersimpan: ${name}`);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.detail : 'Gagal export Excel');
+    } finally {
+      setExportBusy(null);
+    }
+  }, [exportBusy, exportParams]);
+
+  const handleExportPdf = useCallback(async () => {
+    if (exportBusy) return;
+    setExportBusy('pdf');
+    try {
+      const rows = await api.get<PoExportRow[]>(`/pembelian/purchase-order/export-rows?${exportParams}`);
+      if (!rows.length) {
+        toast.error('Tidak ada data pesanan untuk diexport (sesuai filter aktif)');
+        return;
+      }
+      setPdfRows(rows);
+      // Tunggu React commit render container off-screen sebelum capture.
+      await new Promise((r) => setTimeout(r, 400));
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      await generatePDF('po-export-pdf-root', `pesanan-pembelian-${stamp}.pdf`, { orientation: 'landscape' });
+      toast.success(`Export PDF tersimpan: pesanan-pembelian-${stamp}.pdf`);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.detail : 'Gagal export PDF');
+    } finally {
+      setPdfRows(null);
+      setExportBusy(null);
+    }
+  }, [exportBusy, exportParams]);
+  // ════════════════════════════════ akhir Update #080 ═════════════════════
+
   const handleCancel = useCallback(
     async (reason?: string) => {
       if (!cancelTarget) return;
@@ -3507,23 +3578,33 @@ function PesananTab({ supplierOptions, barangOptions, refreshKey }: { supplierOp
       {/* List Card */}
       <Card>
         <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="text-base">Daftar Pesanan Pembelian</CardTitle>
               <CardDescription>Daftar seluruh pesanan pembelian yang telah dicatat</CardDescription>
             </div>
-            <Button
-              size="sm"
-              onClick={() =>
-                openFormTab({
-                  title: 'Buat Pesanan Pembelian',
-                  module: 'purchasing',
-                  subPage: 'pesanan',
-                  formKey: 'pesanan-pembelian-create'
-                })
-              }>
-              <Plus className="mr-1.5 h-4 w-4" /> Buat Pesanan
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* === Update #080 — tombol export daftar PO (Excel + PDF),
+                  mengikuti filter aktif halaman. === */}
+              <Button size="sm" variant="outline" onClick={handleExportExcel} disabled={exportBusy !== null || loading} title="Export daftar pesanan (filter aktif) ke Excel — satu baris per item, keterangan dari SO">
+                {exportBusy === 'excel' ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileSpreadsheet className="mr-1.5 h-4 w-4" />} Excel
+              </Button>
+              <Button size="sm" variant="outline" onClick={handleExportPdf} disabled={exportBusy !== null || loading} title="Export daftar pesanan (filter aktif) ke PDF — satu baris per item, keterangan dari SO">
+                {exportBusy === 'pdf' ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileDown className="mr-1.5 h-4 w-4" />} PDF
+              </Button>
+              <Button
+                size="sm"
+                onClick={() =>
+                  openFormTab({
+                    title: 'Buat Pesanan Pembelian',
+                    module: 'purchasing',
+                    subPage: 'pesanan',
+                    formKey: 'pesanan-pembelian-create'
+                  })
+                }>
+                <Plus className="mr-1.5 h-4 w-4" /> Buat Pesanan
+              </Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -3714,6 +3795,56 @@ function PesananTab({ supplierOptions, barangOptions, refreshKey }: { supplierOp
         submitting={cancelSubmitting}
         onConfirm={(r) => handleCancel(r)}
       />
+
+      {/* === Update #080 — container render off-screen untuk export PDF
+          daftar PO (html2canvas capture; absolute jauh di kiri supaya tidak
+          terlihat). Hanya ada di DOM saat generatePDF berjalan. === */}
+      {pdfRows && (
+        <div id="po-export-pdf-root" aria-hidden style={{ position: 'absolute', left: '-99999px', top: 0, width: '1400px', background: '#ffffff', padding: '28px 32px', fontFamily: 'Arial, Helvetica, sans-serif' }}>
+          {/* Kop laporan */}
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{company.name}</div>
+            <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8 }}>DAFTAR PESANAN PEMBELIAN</div>
+            <div style={{ fontSize: 11, color: '#555555', marginTop: 4 }}>
+              Periode: {dateFrom ? formatDate(dateFrom) : 'Awal'} — {dateTo ? formatDate(dateTo) : 'Sekarang'}
+              {' · '}Total item: {pdfRows.length}
+            </div>
+            <div style={{ fontSize: 10, color: '#888888', marginTop: 2 }}>Keterangan ditarik dari SO per baris item · Dicetak: {formatDate(new Date().toISOString())}</div>
+          </div>
+          <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+            <thead>
+              <tr>
+                {[
+                  { t: 'NO PESANAN', w: 150 },
+                  { t: 'TGL PESAN', w: 90 },
+                  { t: 'TGL PERMINTAAN', w: 110 },
+                  { t: 'NAMA PEMASOK', w: 230 },
+                  { t: 'KETERANGAN', w: 170 },
+                  { t: 'DESKRIPSI BARANG', w: 0 },
+                  { t: 'QTY DIPESAN', w: 80 }
+                ].map((c) => (
+                  <th key={c.t} style={{ width: c.w || undefined, border: '1px solid #999999', background: '#F2F2F2', padding: '6px 8px', fontSize: 11, fontWeight: 700, textAlign: c.t === 'QTY DIPESAN' ? 'right' : 'left' }}>
+                    {c.t}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {pdfRows.map((r, i) => (
+                <tr key={i}>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, fontFamily: 'monospace' }}>{r.noPesanan}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11 }}>{r.tglPesan || ''}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11 }}>{r.tglPermintaan || ''}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, wordBreak: 'break-word' }}>{r.namaPemasok}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, wordBreak: 'break-word' }}>{r.keterangan}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, wordBreak: 'break-word' }}>{r.deskripsiBarang}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, textAlign: 'right' }}>{r.qtyDipesan}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
