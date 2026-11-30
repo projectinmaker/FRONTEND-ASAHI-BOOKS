@@ -3220,14 +3220,33 @@ export interface LabaRugiLaporanResponse {
   laba_usaha?: number | string;
 }
 
+// === Update #079 — item neraca ber-rentang: total = posisi akhir (legacy);
+// totalAwal = posisi sebelum tanggal dari; totalAkhir = posisi s.d. sampai.
+// Mode lama (posisi tunggal) hanya mengisi total. Variasi number|string
+// karena backend bisa mengirim Decimal sebagai string. ===
+export interface NeracaLaporanItem {
+  kodeAkun: string;
+  namaAkun: string;
+  total: number | string;
+  totalAwal?: number | string;
+  totalAkhir?: number | string;
+}
+
 export interface NeracaLaporanResponse {
   tanggal: string;
-  aset: LaporanAkunItem[];
-  kewajiban: LaporanAkunItem[];
-  ekuitas: LaporanAkunItem[];
-  totalAset: number;
-  totalKewajiban: number;
-  totalEkuitas: number;
+  // === Update #079 — mode rentang dari–sampai (posisi awal vs akhir). ===
+  periode?: LaporanPeriode;
+  aset: NeracaLaporanItem[];
+  kewajiban: NeracaLaporanItem[];
+  ekuitas: NeracaLaporanItem[];
+  totalAset: number | string;
+  totalKewajiban: number | string;
+  totalEkuitas: number | string;
+  totalAsetAwal?: number | string;
+  totalKewajibanAwal?: number | string;
+  totalEkuitasAwal?: number | string;
+  selisihAwal?: number | string;
+  selisih?: number | string;
 }
 
 export interface ArusKasCounterAccount {

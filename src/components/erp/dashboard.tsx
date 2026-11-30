@@ -47,7 +47,8 @@ function todayStr(): string {
 // dengan /laporan/laba-rugi) sehingga transaksi di tanggal/bulan lain
 // terbaca — sebelumnya widget dipatok bulan kalender "hari ini" sehingga
 // pendapatan/penerimaan/beban tampil 0 saat transaksi berbeda tanggal.
-// Tersedia juga preset cepat: Bulan Ini / 7 / 30 / 90 hari terakhir.
+// === Update #079 — preset cepat 7 / 30 / 90 hari terakhir DIHAPUS
+// (permintaan user); chip "Bulan Ini" tetap tersedia. ===
 // ══════════════════════════════════════════════════════════════════
 
 function firstDayOfMonthStr(): string {
@@ -55,28 +56,17 @@ function firstDayOfMonthStr(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
-/** Rentang N hari terakhir inklusif (dari = hari ini − (N−1)). */
-function lastNDaysStr(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - (n - 1));
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-type PeriodePreset = 'bulan-ini' | '7-hari' | '30-hari' | '90-hari' | 'kustom';
+type PeriodePreset = 'bulan-ini' | 'kustom';
 
 interface DashboardPeriode {
   dari: string;
   sampai: string;
 }
 
-/** Preset periode cepat Update #078 (label + rentangnya hari ini). */
+/** Preset periode cepat (label + rentangnya hari ini). Update #079: cukup
+ *  "Bulan Ini" — preset 7/30/90 hari terakhir dihapus. */
 function presetOptions(): { key: PeriodePreset; label: string; range: DashboardPeriode }[] {
-  return [
-    { key: 'bulan-ini', label: 'Bulan Ini', range: { dari: firstDayOfMonthStr(), sampai: todayStr() } },
-    { key: '7-hari', label: '7 Hari Terakhir', range: { dari: lastNDaysStr(7), sampai: todayStr() } },
-    { key: '30-hari', label: '30 Hari Terakhir', range: { dari: lastNDaysStr(30), sampai: todayStr() } },
-    { key: '90-hari', label: '90 Hari Terakhir', range: { dari: lastNDaysStr(90), sampai: todayStr() } }
-  ];
+  return [{ key: 'bulan-ini', label: 'Bulan Ini', range: { dari: firstDayOfMonthStr(), sampai: todayStr() } }];
 }
 
 /** Preset mana yang sedang aktif (chip disorot) berdasarkan rentang terpasang. */
@@ -579,7 +569,7 @@ export default function Dashboard() {
   const [data, setData] = useState<DashboardSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // === Update #078 — filter rentang tanggal dashboard (dari–sampai) + preset.
+  // === Update #078 — filter rentang tanggal dashboard (dari–sampai).
   // `dari`/`sampai` = nilai input; `applied` = rentang yang benar-benar
   // dipakai fetch (preset & tombol Tampilkan menerapkannya eksplisit supaya
   // fetch tidak membaca state basi saat setState belum ter-commit). ===
@@ -644,9 +634,10 @@ export default function Dashboard() {
       </div>
 
       {/* === Update #078 — filter periode dashboard: rentang dari–sampai
-          (mirror Laporan Laba/Rugi) + preset Bulan Ini / 7 / 30 / 90 hari
-          terakhir. Widget keuangan (laba/rugi, cashflow, beban, margin)
-          mengikuti rentang; widget as-of berpatok ke akhir rentang. === */}
+          (mirror Laporan Laba/Rugi) + preset "Bulan Ini" (Update #079:
+          preset 7/30/90 hari terakhir dihapus). Widget keuangan (laba/rugi,
+          cashflow, beban, margin) mengikuti rentang; widget as-of
+          berpatok ke akhir rentang. === */}
       <DashboardPeriodeFilter
         dari={dari}
         sampai={sampai}

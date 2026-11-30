@@ -60,15 +60,10 @@ function getToday(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-// === Update #078 — preset periode cepat untuk SEMUA laporan ber-rentang ===
-// (Bulan Ini / 7 / 30 / 90 hari terakhir — permintaan user: laporan pun kini
-// punya filter cepat di samping Dari–Sampai yang sudah ada).
-function getLastNDays(n: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - (n - 1));
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
+// === Update #078 — preset periode cepat untuk laporan ber-rentang. ===
+// === Update #079 — preset 7 / 30 / 90 hari terakhir DIHAPUS dari semua
+// laporan (permintaan user); chip "Bulan Ini" tetap tersedia di samping
+// input Dari–Sampai. ===
 interface ReportPreset {
   key: string;
   label: string;
@@ -77,12 +72,7 @@ interface ReportPreset {
 }
 
 function reportPresetOptions(): ReportPreset[] {
-  return [
-    { key: 'bulan-ini', label: 'Bulan Ini', dari: getFirstDayOfMonth(), sampai: getToday() },
-    { key: '7-hari', label: '7 Hari Terakhir', dari: getLastNDays(7), sampai: getToday() },
-    { key: '30-hari', label: '30 Hari Terakhir', dari: getLastNDays(30), sampai: getToday() },
-    { key: '90-hari', label: '90 Hari Terakhir', dari: getLastNDays(90), sampai: getToday() }
-  ];
+  return [{ key: 'bulan-ini', label: 'Bulan Ini', dari: getFirstDayOfMonth(), sampai: getToday() }];
 }
 
 // ─── Local types for raw snake_case responses ─────────────────────────────
@@ -172,11 +162,10 @@ function ReportActions({ reportName = 'laporan' }: { reportName?: string }) {
 // ─── Shared: Date Range Filter ─────────────────────────────────────────────
 
 function DateRangeFilter({ dari, sampai, onDariChange, onSampaiChange, onSubmit, loading }: { dari: string; sampai: string; onDariChange: (v: string) => void; onSampaiChange: (v: string) => void; onSubmit: () => void; loading: boolean }) {
-  // === Update #078 — chip preset cepat: Bulan Ini / 7 / 30 / 90 hari
-  // terakhir. Klik preset hanya mengganti tanggal (state parents); fetch
-  // ulang otomatis lewat effect [fetchData] — parents kini refetch saat
-  // dari/sampai berubah, jadi preset langsung terlihat tanpa klik
-  // "Tampilkan". Tombol Tampilkan tetap ada untuk re-run manual. ===
+  // === Update #078 — chip preset cepat "Bulan Ini" (klik = ganti tanggal
+  // state parents; fetch ulang otomatis lewat effect [fetchData]).
+  // === Update #079 — chip 7 / 30 / 90 hari terakhir dihapus (permintaan
+  // user); tombol Tampilkan tetap untuk re-run manual. ===
   const presets = reportPresetOptions();
   const activeKey = presets.find((p) => p.dari === dari && p.sampai === sampai)?.key;
   return (
@@ -327,8 +316,8 @@ function LabaRugiReport() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
@@ -507,7 +496,13 @@ function LabaRugiReport() {
 // ═════════════════════════════════════════════════════════════════════════════
 
 function NeracaReport() {
-  const [tanggal, setTanggal] = useState(getToday());
+  // === Update #079 — filter rentang dari–sampai (pola Laporan Laba/Rugi,
+  // permintaan user). Neraca adalah laporan POSISI, maka rentang disajikan
+  // sebagai dua kolom berdampingan: Posisi Awal (saldo sebelum tanggal
+  // dari) dan Posisi Akhir (saldo s.d. tanggal sampai) — backend
+  // /laporan/neraca kini menerima `dari` & `sampai`. Default: bulan ini. ===
+  const [dari, setDari] = useState(getFirstDayOfMonth());
+  const [sampai, setSampai] = useState(getToday());
   const [data, setData] = useState<NeracaLaporanResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -515,15 +510,17 @@ function NeracaReport() {
   const registerExport = useReportExportStore((s) => s.register);
 
   const fetchData = useCallback(async () => {
-    // Update ASAHI #023 — daftarkan spec export Excel (sinkron filter tampilan)
+    if (!dari || !sampai) return;
+    // Update ASAHI #023 — daftarkan spec export Excel (sinkron filter tampilan).
+    // Update #079 — export ikut mode rentang dari–sampai.
     registerExport('neraca', {
-      endpoint: `/laporan/neraca/export?tanggal=${tanggal}`,
-      filename: `neraca_${tanggal}.xlsx`
+      endpoint: `/laporan/neraca/export?dari=${dari}&sampai=${sampai}`,
+      filename: `neraca_${dari}_sd_${sampai}.xlsx`
     });
     setLoading(true);
     setError(null);
     try {
-      const res = await api.get<NeracaLaporanResponse>(`/laporan/neraca?tanggal=${tanggal}`);
+      const res = await api.get<NeracaLaporanResponse>(`/laporan/neraca?dari=${dari}&sampai=${sampai}`);
       setData(res);
     } catch (err) {
       const msg = err instanceof ApiError ? err.detail : 'Gagal memuat data neraca.';
@@ -532,21 +529,35 @@ function NeracaReport() {
     } finally {
       setLoading(false);
     }
-  }, [tanggal, registerExport]);
+  }, [dari, sampai, registerExport]);
 
+  // === Update #079 — auto-fetch saat dari/sampai berubah (perilaku konsisten
+  // dengan laporan lain). Guard tanggal kosong mencegah fetch saat input
+  // tanggal masih setengah terisi. ===
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (dari && sampai) fetchData();
+  }, [fetchData]);
+
+  // Nilai kolom: totalAwal default 0; totalAkhir fallback ke `total`
+  // (mode legacy) — backend Decimal bisa dikirim sebagai string.
+  const awal = (v: number | string | undefined) => formatRp(v ?? 0);
+  const akhir = (item: { total?: number | string; totalAkhir?: number | string }) => formatRp(item.totalAkhir ?? item.total ?? 0);
+  const isEmpty = data && data.aset.length === 0 && data.kewajiban.length === 0 && data.ekuitas.length === 0;
 
   return (
     <div className="space-y-4">
-      <SingleDateFilter tanggal={tanggal} onTanggalChange={setTanggal} onSubmit={fetchData} loading={loading} />
+      <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
 
       {loading && <ReportSkeleton rows={8} />}
       {error && <ReportError message={error} onRetry={fetchData} />}
       {!loading && !error && data && (
         <>
-          <p className="text-xs text-muted-foreground">Tanggal: {formatDate(data.tanggal)}</p>
+          <div className="flex flex-col gap-0.5">
+            <p className="text-xs text-muted-foreground">
+              Periode: {formatDate(data.periode?.dari ?? dari)} — {formatDate(data.periode?.sampai ?? sampai)}
+            </p>
+            <p className="text-[11px] text-muted-foreground/80">Posisi awal = saldo sebelum tanggal dari · Posisi akhir = saldo s.d. tanggal sampai</p>
+          </div>
 
           <Card>
             <CardContent className="p-0">
@@ -557,57 +568,86 @@ function NeracaReport() {
                       <TableHead className="w-12">No</TableHead>
                       <TableHead>Kode Akun</TableHead>
                       <TableHead>Nama Akun</TableHead>
-                      <TableHead className="text-right">Jumlah</TableHead>
+                      <TableHead className="text-right">Posisi Awal</TableHead>
+                      <TableHead className="text-right">Posisi Akhir</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
+                    {isEmpty && (
+                      <TableRow>
+                        <TableCell colSpan={5} className="p-0">
+                          <EmptyState icon={FileBarChart} title="Tidak ada saldo pada periode ini" description="Belum ada transaksi atau saldo yang tercatat hingga akhir periode ini. Coba ubah periode laporan." />
+                        </TableCell>
+                      </TableRow>
+                    )}
                     {/* ASET */}
                     <TableRow className="bg-muted/30">
-                      <TableCell colSpan={4} className="font-semibold text-xs uppercase tracking-wide">
+                      <TableCell colSpan={5} className="font-semibold text-xs uppercase tracking-wide">
                         Aset
                       </TableCell>
                     </TableRow>
                     {data.aset.map((item, idx) => (
-                      <TableRow key={idx}>
+                      <TableRow key={`aset-${idx}`}>
                         <TableCell className="text-muted-foreground text-xs">{idx + 1}</TableCell>
                         <TableCell className="font-mono text-xs">{item.kodeAkun}</TableCell>
                         <TableCell className="pl-6">{item.namaAkun}</TableCell>
-                        <TableCell className="text-right">{formatRp(item.total)}</TableCell>
+                        <TableCell className="text-right text-muted-foreground">{awal(item.totalAwal)}</TableCell>
+                        <TableCell className="text-right">{akhir(item)}</TableCell>
                       </TableRow>
                     ))}
-                    <TotalRow label="Total Aset" value={data.totalAset} colSpan={3} />
+                    <TableRow className="bg-muted/50 font-semibold">
+                      <TableCell colSpan={3} className="text-right">
+                        Total Aset
+                      </TableCell>
+                      <TableCell className="text-right font-semibold">{awal(data.totalAsetAwal)}</TableCell>
+                      <TableCell className="text-right font-semibold">{formatRp(data.totalAset)}</TableCell>
+                    </TableRow>
 
                     {/* KEWAJIBAN */}
                     <TableRow className="bg-muted/30">
-                      <TableCell colSpan={4} className="font-semibold text-xs uppercase tracking-wide">
+                      <TableCell colSpan={5} className="font-semibold text-xs uppercase tracking-wide">
                         Kewajiban
                       </TableCell>
                     </TableRow>
                     {data.kewajiban.map((item, idx) => (
-                      <TableRow key={idx}>
+                      <TableRow key={`kewajiban-${idx}`}>
                         <TableCell className="text-muted-foreground text-xs">{idx + 1}</TableCell>
                         <TableCell className="font-mono text-xs">{item.kodeAkun}</TableCell>
                         <TableCell className="pl-6">{item.namaAkun}</TableCell>
-                        <TableCell className="text-right">{formatRp(item.total)}</TableCell>
+                        <TableCell className="text-right text-muted-foreground">{awal(item.totalAwal)}</TableCell>
+                        <TableCell className="text-right">{akhir(item)}</TableCell>
                       </TableRow>
                     ))}
-                    <TotalRow label="Total Kewajiban" value={data.totalKewajiban} colSpan={3} />
+                    <TableRow className="bg-muted/50 font-semibold">
+                      <TableCell colSpan={3} className="text-right">
+                        Total Kewajiban
+                      </TableCell>
+                      <TableCell className="text-right font-semibold">{awal(data.totalKewajibanAwal)}</TableCell>
+                      <TableCell className="text-right font-semibold">{formatRp(data.totalKewajiban)}</TableCell>
+                    </TableRow>
 
                     {/* EKUITAS */}
                     <TableRow className="bg-muted/30">
-                      <TableCell colSpan={4} className="font-semibold text-xs uppercase tracking-wide">
+                      <TableCell colSpan={5} className="font-semibold text-xs uppercase tracking-wide">
                         Ekuitas
                       </TableCell>
                     </TableRow>
                     {data.ekuitas.map((item, idx) => (
-                      <TableRow key={idx}>
+                      <TableRow key={`ekuitas-${idx}`}>
                         <TableCell className="text-muted-foreground text-xs">{idx + 1}</TableCell>
-                        <TableCell className="font-mono text-xs">{item.kodeAkun}</TableCell>
+                        <TableCell className="font-mono text-xs">{item.kodeAkun === 'LABA_BELUM_DITUTUP' ? '' : item.kodeAkun}</TableCell>
                         <TableCell className="pl-6">{item.namaAkun}</TableCell>
-                        <TableCell className="text-right">{formatRp(item.total)}</TableCell>
+                        <TableCell className="text-right text-muted-foreground">{awal(item.totalAwal)}</TableCell>
+                        <TableCell className="text-right">{akhir(item)}</TableCell>
                       </TableRow>
                     ))}
-                    <TotalRow label="Total Ekuitas" value={data.totalEkuitas} colSpan={3} />
+                    <TableRow className="bg-muted/50 font-semibold">
+                      <TableCell colSpan={3} className="text-right">
+                        Total Ekuitas
+                      </TableCell>
+                      <TableCell className="text-right font-semibold">{awal(data.totalEkuitasAwal)}</TableCell>
+                      <TableCell className="text-right font-semibold">{formatRp(data.totalEkuitas)}</TableCell>
+                    </TableRow>
 
                     {/* BALANCE CHECK */}
                     <TableRow className="bg-primary/10">
@@ -615,6 +655,7 @@ function NeracaReport() {
                         Total Kewajiban + Ekuitas
                       </TableCell>
                       {/* B-02: total API dikirim sebagai string Decimal — bungkus Number() agar tidak konkatenasi */}
+                      <TableCell className="text-right font-bold text-base">{awal(Number(data.totalKewajibanAwal ?? 0) + Number(data.totalEkuitasAwal ?? 0))}</TableCell>
                       <TableCell className="text-right font-bold text-base">{formatRp(Number(data.totalKewajiban) + Number(data.totalEkuitas))}</TableCell>
                     </TableRow>
                   </TableBody>
@@ -837,8 +878,8 @@ function ArusKasReport() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
@@ -1000,8 +1041,8 @@ function BukuBesarReport() {
           <Label className="text-xs font-medium text-muted-foreground">Akun Perkiraan</Label>
           <SearchableDropdown value={akunId} onValueChange={setAkunId} options={dropdownOptions} placeholder="Pilih akun..." loading={coaLoading} disabled={coaLoading} />
         </div>
-        {/* === Update #078 — preset periode cepat (Bulan Ini / 7 / 30 / 90
-            hari terakhir) — mirror chip di DateRangeFilter. === */}
+        {/* === Update #078 — preset periode cepat "Bulan Ini" — mirror chip di
+            DateRangeFilter. Update #079: chip 7/30/90 hari dihapus. === */}
         <div className="flex flex-col gap-1.5">
           <Label className="text-xs font-medium text-muted-foreground">Periode</Label>
           <div className="flex flex-wrap gap-1.5">
@@ -1162,8 +1203,8 @@ function MutasiKasReport() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
@@ -1267,8 +1308,8 @@ function MutasiBankReport() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
@@ -1372,8 +1413,8 @@ function RekapKasBankReport() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
@@ -1497,8 +1538,8 @@ function NeracaSaldoReport() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
@@ -1614,8 +1655,8 @@ function PerubahanModalReport() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
@@ -1932,7 +1973,7 @@ function LaporanLainnya() {
   const openNavTab = useTabStore((s) => s.openNavTab);
   const reports = [
     { id: 'laba-rugi', title: 'Laporan Laba / Rugi', desc: 'Laporan pendapatan dan beban periode tertentu', icon: TrendingUp },
-    { id: 'neraca', title: 'Neraca', desc: 'Posisi keuangan (aktiva, kewajiban, modal) per tanggal', icon: Scale },
+    { id: 'neraca', title: 'Neraca', desc: 'Posisi keuangan (aset, kewajiban, modal) per rentang tanggal', icon: Scale },
     { id: 'arus-kas', title: 'Laporan Arus Kas', desc: 'Arus kas masuk dan keluar per periode', icon: Wallet },
     { id: 'neraca-saldo', title: 'Neraca Saldo', desc: 'Daftar saldo semua akun perkiraan', icon: BookOpen },
     { id: 'perubahan-modal', title: 'Perubahan Modal', desc: 'Perubahan ekuitas pemilik per periode', icon: PieChart },
@@ -2020,8 +2061,8 @@ function RekapPpnReport() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
@@ -2168,8 +2209,8 @@ function RekapPph23Report() {
     }
   }, [dari, sampai, registerExport]);
 
-  // === Update #078 — auto-fetch saat dari/sampai berubah: preset periode
-  // (Bulan Ini / 7 / 30 / 90 hari terakhir) langsung tampil tanpa perlu klik
+  // === Update #078 — auto-fetch saat dari/sampai berubah: perubahan filter
+  // (termasuk preset "Bulan Ini") langsung tampil tanpa perlu klik
   // "Tampilkan". Guard tanggal kosong mencegah fetch saat input tanggal
   // masih setengah terisi. ===
   useEffect(() => {
