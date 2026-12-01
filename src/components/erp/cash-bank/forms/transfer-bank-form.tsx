@@ -300,7 +300,12 @@ export default function TransferBankForm({ mode, id }: Props) {
           informasi: informasi.trim() || undefined
         };
         await api.post<TransferBankResponse>('/kas-bank/transfer', payload);
-        toast.success('Transfer bank berhasil diproses');
+        // === Update #081 — pindah buku tidak lagi langsung SELESAI: dokumen
+        // tersimpan sebagai DRAFT; tekan "Selesaikan" di daftar untuk posting
+        // jurnal + status Selesai (status manual). ===
+        toast.success('Pindah buku tersimpan sebagai Draft', {
+          description: 'Klik tombol "Selesaikan" pada barisnya di daftar Pindah Buku untuk memposting jurnal & menyelesaikan dokumen.'
+        });
       }
       if (isCreate) draft.clearDraft();
       refreshListTab('cash-bank', 'transfer-bank');

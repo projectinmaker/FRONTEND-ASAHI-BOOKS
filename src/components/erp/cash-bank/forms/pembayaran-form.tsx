@@ -142,18 +142,22 @@ function KasBankSearch({ value, onValueChange, error, options, loading, placehol
 
 // ─── COA Searchable Dropdown ──────────────────────────────────────────────
 
-function CoaSearch({ onSelect, disabledIds = [], options, loading }: { onSelect: (id: string, kode: string, nama: string) => void; disabledIds?: string[]; options: COADropdownResponse[]; loading?: boolean }) {
+// === Update #081 — disabledIds (akun sudah dipakai → di-strike/disabled)
+// DIHAPUS: akun COA yang sama sekarang BOLEH dipakai beberapa kali di
+// Rincian Pembayaran (permintaan user: "misalkan Biaya Perjalanan Dinas
+// mau tambah lagi Rincian Pembayaran pakai Biaya Perjalanan Dinas lagi
+// seharusnya jadi bisa"). ===
+function CoaSearch({ onSelect, options, loading }: { onSelect: (id: string, kode: string, nama: string) => void; options: COADropdownResponse[]; loading?: boolean }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
 
   const handleSelect = useCallback(
     (id: string, kode: string, nama: string) => {
-      if (disabledIds.includes(id)) return;
       onSelect(id, kode, nama);
       setOpen(false);
       setSearch('');
     },
-    [onSelect, disabledIds]
+    [onSelect]
   );
 
   return (
@@ -170,20 +174,16 @@ function CoaSearch({ onSelect, disabledIds = [], options, loading }: { onSelect:
           <CommandList>
             <CommandEmpty>Akun tidak ditemukan.</CommandEmpty>
             <CommandGroup heading="Daftar Akun Perkiraan">
-              {options.map((opt) => {
-                const disabled = disabledIds.includes(opt.id);
-                return (
-                  <CommandItem key={opt.id} value={`${opt.kode} ${opt.nama} ${opt.header}`} disabled={disabled} onSelect={() => handleSelect(opt.id, opt.kode, opt.nama)}>
-                    <Check className={cn('mr-2 h-4 w-4', disabled ? 'opacity-100 text-emerald-600' : 'opacity-0')} />
-                    <div className="flex flex-col">
-                      <span className={cn('text-sm', disabled && 'text-muted-foreground line-through')}>
-                        {opt.kode} — {opt.nama}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">{opt.header}</span>
-                    </div>
-                  </CommandItem>
-                );
-              })}
+              {options.map((opt) => (
+                <CommandItem key={`${opt.id}-${opt.kode}`} value={`${opt.kode} ${opt.nama} ${opt.header}`} onSelect={() => handleSelect(opt.id, opt.kode, opt.nama)}>
+                  <div className="flex flex-col">
+                    <span className="text-sm">
+                      {opt.kode} — {opt.nama}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">{opt.header}</span>
+                  </div>
+                </CommandItem>
+              ))}
             </CommandGroup>
           </CommandList>
         </Command>
@@ -196,13 +196,12 @@ function CoaSearch({ onSelect, disabledIds = [], options, loading }: { onSelect:
 
 function RincianSection({ label, rows, onAddRow, onRemoveRow, onUpdateNilai, onUpdateKeterangan, error, coaOptions, coaLoading }: { label: string; rows: RincianRow[]; onAddRow: (id: string, kode: string, nama: string) => void; onRemoveRow: (id: number) => void; onUpdateNilai: (id: number, val: string) => void; onUpdateKeterangan: (id: number, val: string) => void; error?: string; coaOptions: COADropdownResponse[]; coaLoading?: boolean }) {
   const totalNilai = useMemo(() => rows.reduce((sum, r) => sum + (parseInt(r.nilai.replace(/\D/g, ''), 10) || 0), 0), [rows]);
-  const disabledIds = useMemo(() => rows.map((r) => r.akunPerkiraanId), [rows]);
 
   return (
     <div className="space-y-3">
       <Label className="text-sm font-medium">{label}</Label>
 
-      <CoaSearch onSelect={onAddRow} disabledIds={disabledIds} options={coaOptions} loading={coaLoading} />
+      <CoaSearch onSelect={onAddRow} options={coaOptions} loading={coaLoading} />
 
       <div className="rounded-md border">
         <Table>
@@ -412,7 +411,13 @@ export default function PembayaranForm({ mode, id }: Props) {
     try {
       const [kbRes, coaRes] = await Promise.all([api.get<KasBankAkunResponse[]>('/master/kas-bank-dropdown'), loadSystemCOA()]);
       setKasBankOptions(kbRes);
-      setCoaOptions(coaRes);
+      // === Update #081 — akun kas/bank (Kas Kecil s/d akun bank) + Akun
+      // Clearing / Ayat Silang DIHAPUS dari pilihan Rincian Pembayaran
+      // (permintaan user: "untuk akun COA Kas Kecil sampai Akun Clearing /
+      // Ayat Silang dihapus saja"). Akun lawan pembayaran = akun BEBAN/BIAYA
+      // dst.; perpindahan antar kas/bank memakai modul Pindah Buku. ===
+      const kasBankAkunIds = new Set(kbRes.flatMap((k) => (k.akunPerkiraan?.id ? [k.akunPerkiraan.id] : [])));
+      setCoaOptions(coaRes.filter((a) => !kasBankAkunIds.has(a.id) && a.systemAccountType !== 'BANK_CLEARING' && a.systemAccountType !== 'CASH_BANK'));
     } catch (err) {
       toast.error(err instanceof ApiError ? err.detail : 'Gagal memuat data referensi');
     } finally {
@@ -480,11 +485,10 @@ export default function PembayaranForm({ mode, id }: Props) {
   }, [id]);
 
   // ── Rincian handlers ──
+  // === Update #081 — akun yang SAMA boleh ditambah berkali-kali (guard
+  // duplikat dihapus — mirror CoaSearch di atas). ===
   const addRincianRow = useCallback((akunId: string, kode: string, nama: string) => {
-    setRincianRows((prev) => {
-      if (prev.some((r) => r.akunPerkiraanId === akunId)) return prev;
-      return [...prev, { id: Date.now(), akunPerkiraanId: akunId, akunKode: kode, akunNama: nama, nilai: '', keterangan: '' }];
-    });
+    setRincianRows((prev) => [...prev, { id: Date.now() + prev.length, akunPerkiraanId: akunId, akunKode: kode, akunNama: nama, nilai: '', keterangan: '' }]);
   }, []);
 
   const removeRincianRow = useCallback((rowId: number) => {

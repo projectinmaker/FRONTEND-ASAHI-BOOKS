@@ -18,17 +18,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+// === Update #081 — CurrencyInput untuk dialog edit nominal Pembayaran ===
+import { CurrencyInput } from '@/components/ui/currency-input';
 import { formatRp, formatDate, generatePDF } from '@/lib/pdf-utils';
 import { TransferBankPDFTemplate, PembayaranKasPDFTemplate, PenerimaanKasPDFTemplate, RincianPembayaranPDFTemplate, RincianPenerimaanPDFTemplate, VoucherMemorialPDFTemplate, type TransferBankData, type PembayaranKasData, type PenerimaanKasData, type RincianPembayaranData, type RincianPembayaranItem, type RincianPenerimaanData, type RincianPenerimaanItem, type VoucherMemorialData } from '@/components/erp/cash-bank/pdf-templates';
 import { FormTabShell } from '@/components/erp/form-tab-shell';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
-import { api, PaginatedResponse, ApiError } from '@/lib/api';
+import { api, PaginatedResponse, ApiError, downloadFile } from '@/lib/api';
 // === Update #044 — Voucher Memorial (Gagal Tagih / penghapusan piutang) ===
 import { voucherMemorialApi } from '@/lib/voucher-memorial-api';
-import type { KasBankAkunResponse, COADropdownResponse, PembayaranKasResponse, PenerimaanKasResponse, TransferBankResponse, HardDeleteResponse, VoucherMemorialResponse } from '@/types/api';
+import type { KasBankAkunResponse, COADropdownResponse, PembayaranKasResponse, PenerimaanKasResponse, TransferBankResponse, HardDeleteResponse, VoucherMemorialResponse, PembayaranEditNominalRequest } from '@/types/api';
 import { HardDeleteCancelDialog } from '@/components/erp/hard-delete-cancel-dialog';
-import { Wallet, Building2, ArrowRightLeft, Plus, Download, Printer, X, Search, ChevronLeft, ChevronRight, Loader2, Pencil, Undo2, BookX, type LucideIcon } from 'lucide-react';
+import { Wallet, Building2, ArrowRightLeft, Plus, Download, Printer, X, Search, ChevronLeft, ChevronRight, Loader2, Pencil, Undo2, BookX, FileSpreadsheet, CheckCircle2, Coins, type LucideIcon } from 'lucide-react';
 import RekonsiliasiBankTab from '@/components/erp/cash-bank/rekonsiliasi-bank';
 // === Update #072 — Outstanding Memorial (uraian hutang & piutang;
 // pengganti tab Voucher Memorial). ===
@@ -181,6 +183,8 @@ function HistoryTable({
   onCancel,
   onEdit,
   onCetak,
+  onEditNominal,
+  showAlasanEdit,
   workflowStates,
   onWorkflowDone,
   jenisFilter,
@@ -209,6 +213,10 @@ function HistoryTable({
   onCancel?: (id: string) => void;
   onEdit?: (id: string) => void;
   onCetak?: (id: string) => void;
+  /** === Update #081 — edit nominal (rincian) + alasan edit di kolom Aksi. */
+  onEditNominal?: (row: PembayaranKasResponse) => void;
+  /** === Update #081 — kolom "Alasan Edit" (hanya tab Pembayaran). */
+  showAlasanEdit?: boolean;
   workflowStates?: Record<string, WorkflowResponse>;
   onWorkflowDone?: () => void;
   /** Update #02 — filter jenis transaksi */
@@ -216,10 +224,11 @@ function HistoryTable({
   onJenisFilterChange?: (v: string) => void;
 }) {
   const label = type === 'pembayaran' ? 'Pembayaran' : 'Penerimaan';
-  const hasActions = !!(onCancel || onEdit || onCetak);
+  const hasActions = !!(onCancel || onEdit || onCetak || onEditNominal);
   const hasWorkflow = !!workflowStates;
   const hasJenis = !!onJenisFilterChange;
-  const cols = (hasActions ? 1 : 0) + (hasWorkflow ? 1 : 0) + 5 + (hasJenis ? 1 : 0);
+  const hasAlasanEdit = !!showAlasanEdit;
+  const cols = (hasActions ? 1 : 0) + (hasWorkflow ? 1 : 0) + (hasAlasanEdit ? 1 : 0) + 5 + (hasJenis ? 1 : 0);
 
   return (
     <Card>
@@ -297,6 +306,9 @@ function HistoryTable({
                   <TableHead className="whitespace-nowrap">Status</TableHead>
                   {/* Update #02 — kolom jenis transaksi */}
                   {hasJenis && <TableHead className="whitespace-nowrap">Jenis Transaksi</TableHead>}
+                  {/* === Update #081 — kolom Alasan Edit (tab Pembayaran): alasan
+                      kenapa nominal dokumen diedit (#081) + tanggal edit. */}
+                  {hasAlasanEdit && <TableHead className="whitespace-nowrap">Alasan Edit</TableHead>}
                   {hasWorkflow && <TableHead className="whitespace-nowrap text-center">Persetujuan</TableHead>}
                   {hasActions && <TableHead className="whitespace-nowrap text-center">Aksi</TableHead>}
                 </TableRow>
@@ -326,6 +338,29 @@ function HistoryTable({
                           <JenisTransaksiBadge jenis={row.jenisTransaksi || 'TRANSAKSI_LAINNYA'} />
                         </TableCell>
                       )}
+                      {/* === Update #081 — kolom Alasan Edit: alasan + (tgl, pelaku).
+                          Kosong = belum pernah diedit. */}
+                      {hasAlasanEdit && (
+                        <TableCell className="text-xs text-muted-foreground">
+                          {(() => {
+                            const p = row as PembayaranKasResponse;
+                            if (!p.alasanEdit) return <span className="text-muted-foreground/60">—</span>;
+                            return (
+                              <div className="max-w-[220px]">
+                                <div className="whitespace-normal" title={p.alasanEdit}>
+                                  {p.alasanEdit}
+                                </div>
+                                {p.editedAt && (
+                                  <div className="text-[10px] text-muted-foreground/70">
+                                    {formatDate(p.editedAt)}
+                                    {p.editedBy?.namaLengkap ? ` · ${p.editedBy.namaLengkap}` : ''}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </TableCell>
+                      )}
                       {hasWorkflow && (
                         <TableCell className="whitespace-nowrap text-center">
                           {(() => {
@@ -340,12 +375,21 @@ function HistoryTable({
                           })()}
                         </TableCell>
                       )}
-                      {(onCancel || onEdit || onCetak) && (
+                      {(onCancel || onEdit || onCetak || onEditNominal) && (
                         <TableCell className="whitespace-nowrap text-center">
                           <div className="flex items-center justify-center gap-1">
                             {onEdit && (row.status === 'DRAFT' || row.status === 'DIPROSES') && (
                               <Button variant="ghost" size="sm" className="h-7 text-xs text-blue-600 hover:text-blue-700 hover:bg-blue-50" onClick={() => onEdit(row.id)}>
                                 <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                            {/* === Update #081 — EDIT NOMINAL (kolom Aksi): tersedia
+                                untuk DRAFT maupun SELESAI (jurnal dibalik & diposting
+                                ulang otomatis); disembunyikan untuk BATAL dan untuk
+                                pelunasan invoice (punya alokasi faktur). */}
+                            {onEditNominal && row.status !== 'BATAL' && !((row as PembayaranKasResponse).alokasi?.length ?? 0) && (
+                              <Button variant="ghost" size="sm" className="h-7 text-xs text-amber-600 hover:text-amber-700 hover:bg-amber-50" onClick={() => onEditNominal(row as PembayaranKasResponse)} title="Edit nominal pembayaran (wajib isi alasan edit)">
+                                <Coins className="h-3.5 w-3.5" />
                               </Button>
                             )}
                             {onCetak && (
@@ -552,6 +596,28 @@ function TransferBankTab({ kasBankOptions, onPreview, refreshKey }: { kasBankOpt
     });
   }, [openFormTab]);
 
+  // === Update #081 — PINDAH BUKU MANUAL: tombol "Selesaikan" (posting
+  // jurnal + status SELESAI) untuk dokumen DRAFT — create tidak lagi
+  // auto-final. Mirror pola "Selesaikan" DO/Penerimaan (#068). ===
+  const [finishTarget, setFinishTarget] = useState<TransferBankResponse | null>(null);
+  const [finishing, setFinishing] = useState(false);
+
+  const handleFinishTransfer = useCallback(async () => {
+    if (!finishTarget) return;
+    setFinishing(true);
+    try {
+      await api.post<TransferBankResponse>(`/kas-bank/transfer/${finishTarget.id}/selesaikan`);
+      toast.success(`Pindah buku ${finishTarget.noTransfer} selesai — jurnal diposting`);
+      setFinishTarget(null);
+      fetchData();
+    } catch (e) {
+      const msg = e instanceof ApiError ? e.detail : e instanceof Error ? e.message : 'Gagal menyelesaikan pindah buku';
+      toast.error('Pindah buku belum bisa diselesaikan', { description: msg, duration: 8000 });
+    } finally {
+      setFinishing(false);
+    }
+  }, [finishTarget, fetchData]);
+
   // ── Cetak → open cetak tab ──
   const openCetakTab = useCallback(
     (row: TransferBankResponse) => {
@@ -694,6 +760,13 @@ function TransferBankTab({ kasBankOptions, onPreview, refreshKey }: { kasBankOpt
                         )}
                         <TableCell className="whitespace-nowrap text-center">
                           <div className="flex items-center justify-center gap-1">
+                            {/* === Update #081 — tombol "Selesaikan" untuk DRAFT
+                                (status manual: jurnal diposting saat ini diklik). */}
+                            {(row.status === 'DRAFT' || row.status === 'DIPROSES') && (
+                              <Button variant="ghost" size="sm" className="h-7 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50" onClick={() => setFinishTarget(row)} title="Selesaikan pindah buku (posting jurnal + status Selesai)" disabled={finishing}>
+                                <CheckCircle2 className="mr-1 h-3.5 w-3.5" /> Selesaikan
+                              </Button>
+                            )}
                             {(row.status === 'DRAFT' || row.status === 'DIPROSES') && (
                               <Button variant="ghost" size="sm" className="h-7 text-xs text-blue-600 hover:text-blue-700 hover:bg-blue-50" onClick={() => openEditTab(row)}>
                                 <Pencil className="h-3.5 w-3.5" />
@@ -750,6 +823,45 @@ function TransferBankTab({ kasBankOptions, onPreview, refreshKey }: { kasBankOpt
         submitting={cancelSubmitting}
         onConfirm={(reason) => handleCancel(reason)}
       />
+
+      {/* === Update #081 — dialog konfirmasi "Selesaikan" Pindah Buku DRAFT
+          (status manual: create tidak lagi auto-final). === */}
+      <AlertDialog
+        open={!!finishTarget}
+        onOpenChange={(o) => {
+          if (!o && !finishing) setFinishTarget(null);
+        }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Selesaikan Pindah Buku {finishTarget?.noTransfer}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Jurnal pindah buku akan DIPPOSTING sekarang dan status dokumen naik menjadi Selesai.
+              <br />• Dr {finishTarget?.dariKasBank?.akunPerkiraan?.nama || finishTarget?.dariKasBank?.nama || '-'} (nilai transfer)
+              {Number(finishTarget?.biayaTransfer || 0) > 0 && (
+                <>
+                  <br />• Dr Beban Transfer (biaya)
+                </>
+              )}
+              <br />• Cr {finishTarget?.keKasBank?.akunPerkiraan?.nama || finishTarget?.keKasBank?.nama || '-'} (nilai transfer)
+              <br />
+              Nilai: <span className="font-mono">{formatRp(Number(finishTarget?.nilaiTransfer) || 0)}</span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={finishing}>Batal</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                handleFinishTransfer();
+              }}
+              disabled={finishing}
+              className="bg-emerald-600 text-white hover:bg-emerald-700 gap-2">
+              {finishing && <Loader2 className="h-4 w-4 animate-spin" />}
+              Ya, Selesaikan
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Reverse Confirmation AlertDialog — Phase 6 */}
       <AlertDialog
@@ -867,6 +979,107 @@ function PembayaranTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
     fetchData();
   }, [fetchData, refreshKey]);
 
+  // === Update #081 — EDIT NOMINAL (kolom Aksi): dialog ubah nominal rincian
+  // + alasan wajib. Bisa untuk DRAFT maupun SELESAI (backend membalik jurnal
+  // lama & memposting ulang jurnal baru otomatis). ===
+  const [editNominalOpen, setEditNominalOpen] = useState(false);
+  const [editNominalTarget, setEditNominalTarget] = useState<PembayaranKasResponse | null>(null);
+  const [editNominalRows, setEditNominalRows] = useState<{ id: number; akunKode: string; akunNama: string; akunPerkiraanId: string; nilai: string; keterangan: string }[]>([]);
+  const [editNominalAlasan, setEditNominalAlasan] = useState('');
+  const [editNominalSubmitting, setEditNominalSubmitting] = useState(false);
+  const [editNominalLoading, setEditNominalLoading] = useState(false);
+  const [editNominalError, setEditNominalError] = useState<string | null>(null);
+
+  const openEditNominal = useCallback(async (row: PembayaranKasResponse) => {
+    setEditNominalTarget(row);
+    setEditNominalAlasan('');
+    setEditNominalError(null);
+    setEditNominalOpen(true);
+    setEditNominalRows([]);
+    setEditNominalLoading(true);
+    try {
+      // Ambil rincian TERBARU dari detail (list hanya memuat ringkasan).
+      const res = await api.get<PembayaranKasResponse>(`/kas-bank/pembayaran/${row.id}`);
+      setEditNominalRows(
+        (res.rincian || []).map((r, i) => ({
+          id: Date.now() + i,
+          akunKode: r.akunPerkiraan?.kode || '-',
+          akunNama: r.akunPerkiraan?.nama || '-',
+          akunPerkiraanId: r.akunPerkiraanId,
+          nilai: String(r.nilai ?? 0),
+          keterangan: r.keterangan || ''
+        }))
+      );
+    } catch (err) {
+      setEditNominalError(err instanceof ApiError ? err.detail : 'Gagal memuat rincian pembayaran');
+    } finally {
+      setEditNominalLoading(false);
+    }
+  }, []);
+
+  const handleEditNominalSubmit = useCallback(async () => {
+    if (!editNominalTarget) return;
+    setEditNominalError(null);
+    if (!editNominalAlasan.trim()) {
+      setEditNominalError('Alasan edit wajib diisi');
+      return;
+    }
+    const hasEmptyNilai = editNominalRows.some((r) => !r.nilai || parseInt(r.nilai.replace(/\D/g, ''), 10) <= 0);
+    if (hasEmptyNilai) {
+      setEditNominalError('Semua baris rincian harus bernilai lebih dari 0');
+      return;
+    }
+    setEditNominalSubmitting(true);
+    try {
+      const payload: PembayaranEditNominalRequest = {
+        rincian: editNominalRows.map((r) => ({
+          akunPerkiraanId: r.akunPerkiraanId,
+          nilai: parseInt(r.nilai.replace(/\D/g, ''), 10) || 0,
+          keterangan: r.keterangan.trim() || undefined
+        })),
+        alasan: editNominalAlasan.trim()
+      };
+      await api.put<PembayaranKasResponse>(`/kas-bank/pembayaran/${editNominalTarget.id}/edit-nominal`, payload);
+      toast.success('Nominal pembayaran berhasil diedit', {
+        description: editNominalTarget.status === 'SELESAI' ? 'Jurnal lama dibalik & jurnal baru diposting ulang otomatis.' : 'Total pembayaran diperbarui.'
+      });
+      setEditNominalOpen(false);
+      setEditNominalTarget(null);
+      fetchData();
+    } catch (err) {
+      setEditNominalError(err instanceof ApiError ? err.detail : 'Gagal mengedit nominal pembayaran');
+    } finally {
+      setEditNominalSubmitting(false);
+    }
+  }, [editNominalTarget, editNominalRows, editNominalAlasan, fetchData]);
+
+  // === Update #081 — EXPORT EXCEL daftar Pembayaran (filter aktif). ===
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportParams = useMemo(() => {
+    const params = new URLSearchParams();
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (statusFilter && statusFilter !== 'ALL') params.set('status', statusFilter);
+    if (kasBankFilter) params.set('kas_bank_id', kasBankFilter);
+    if (dateFrom) params.set('tanggal_from', dateFrom);
+    if (dateTo) params.set('tanggal_to', dateTo);
+    if (jenisFilter) params.set('jenis_transaksi', jenisFilter);
+    return params.toString();
+  }, [debouncedSearch, statusFilter, kasBankFilter, dateFrom, dateTo, jenisFilter]);
+
+  const handleExportExcel = useCallback(async () => {
+    if (exportBusy) return;
+    setExportBusy(true);
+    try {
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const name = await downloadFile(`/kas-bank/pembayaran/export?${exportParams}`, `pembayaran-${stamp}.xlsx`);
+      toast.success(`Export Excel tersimpan: ${name}`);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.detail : 'Gagal export Excel');
+    } finally {
+      setExportBusy(false);
+    }
+  }, [exportBusy, exportParams]);
+
   // ── Cancel ──
   const confirmCancel = useCallback((id: string) => {
     setCancelTarget(id);
@@ -963,9 +1176,13 @@ function PembayaranTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
         <Button size="sm" variant="outline" className="gap-2" onClick={openRincianCetakTab}>
           <Printer className="h-4 w-4" /> Cetak Daftar
         </Button>
+        {/* === Update #081 — export Excel daftar Pembayaran (filter aktif) === */}
+        <Button size="sm" variant="outline" className="gap-2" onClick={handleExportExcel} disabled={exportBusy || loading} title="Export daftar pembayaran (filter aktif) ke Excel">
+          {exportBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />} Excel
+        </Button>
       </div>
 
-      <HistoryTable type="pembayaran" data={data} loading={loading} error={error} search={search} onSearchChange={setSearch} statusFilter={statusFilter} onStatusFilterChange={setStatusFilter} kasBankFilter={kasBankFilter} onKasBankFilterChange={setKasBankFilter} dateFrom={dateFrom} onDateFromChange={setDateFrom} dateTo={dateTo} onDateToChange={setDateTo} skip={skip} total={total} onPrev={() => setSkip((s) => s - PAGE_SIZE)} onNext={() => setSkip((s) => s + PAGE_SIZE)} onRetry={fetchData} kasBankOptions={kasBankOptions} onCancel={confirmCancel} onEdit={openEditTab} onCetak={openCetakTab} workflowStates={showApprovalCol ? wfStates.states : undefined} onWorkflowDone={wfStates.refresh} jenisFilter={jenisFilter} onJenisFilterChange={setJenisFilter} />
+      <HistoryTable type="pembayaran" data={data} loading={loading} error={error} search={search} onSearchChange={setSearch} statusFilter={statusFilter} onStatusFilterChange={setStatusFilter} kasBankFilter={kasBankFilter} onKasBankFilterChange={setKasBankFilter} dateFrom={dateFrom} onDateFromChange={setDateFrom} dateTo={dateTo} onDateToChange={setDateTo} skip={skip} total={total} onPrev={() => setSkip((s) => s - PAGE_SIZE)} onNext={() => setSkip((s) => s + PAGE_SIZE)} onRetry={fetchData} kasBankOptions={kasBankOptions} onCancel={confirmCancel} onEdit={openEditTab} onCetak={openCetakTab} onEditNominal={openEditNominal} showAlasanEdit workflowStates={showApprovalCol ? wfStates.states : undefined} onWorkflowDone={wfStates.refresh} jenisFilter={jenisFilter} onJenisFilterChange={setJenisFilter} />
 
       {/* Cancel = Hard Delete (hapus permanen + histori) */}
       <HardDeleteCancelDialog
@@ -981,6 +1198,98 @@ function PembayaranTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
         submitting={cancelSubmitting}
         onConfirm={(reason) => handleCancel(reason)}
       />
+
+      {/* === Update #081 — dialog EDIT NOMINAL pembayaran (kolom Aksi). === */}
+      <Dialog
+        open={editNominalOpen}
+        onOpenChange={(o) => {
+          if (!o && !editNominalSubmitting) {
+            setEditNominalOpen(false);
+            setEditNominalTarget(null);
+          }
+        }}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Edit Nominal Pembayaran {editNominalTarget?.noBukti}</DialogTitle>
+            <DialogDescription>Ubah nominal rincian pembayaran{editNominalTarget?.status === 'SELESAI' ? ' — jurnal lama otomatis dibalik & jurnal baru diposting ulang di tanggal dokumen' : ''}. Alasan edit wajib diisi.</DialogDescription>
+          </DialogHeader>
+          {editNominalLoading ? (
+            <div className="flex items-center justify-center py-10">
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="rounded-md border max-h-72 overflow-y-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/50">
+                      <TableHead className="w-10 text-center">No</TableHead>
+                      <TableHead>Akun</TableHead>
+                      <TableHead className="text-right w-40">Nominal</TableHead>
+                      <TableHead className="w-48">Keterangan</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {editNominalRows.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="h-16 text-center text-sm text-muted-foreground">
+                          Tidak ada rincian.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      editNominalRows.map((r, idx) => (
+                        <TableRow key={r.id}>
+                          <TableCell className="text-center text-xs text-muted-foreground">{idx + 1}</TableCell>
+                          <TableCell>
+                            <div className="font-mono text-xs">{r.akunKode}</div>
+                            <div className="text-xs">{r.akunNama}</div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <CurrencyInput className="h-8 text-right font-mono text-sm" value={r.nilai} onValueChange={(v) => setEditNominalRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, nilai: v } : x)))} />
+                          </TableCell>
+                          <TableCell>
+                            <Input className="h-8 text-sm" value={r.keterangan} maxLength={255} onChange={(e) => setEditNominalRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, keterangan: e.target.value } : x)))} />
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+              <div className="flex justify-end">
+                <div className="w-full max-w-sm space-y-1 rounded-md bg-muted/40 px-3 py-2 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-muted-foreground">Total baru:</span>
+                    <span className="font-mono font-semibold">{formatRp(editNominalRows.reduce((s, r) => s + (parseInt(r.nilai.replace(/\D/g, ''), 10) || 0), 0))}</span>
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs font-medium">
+                  Alasan Edit <span className="text-destructive">*</span>
+                </Label>
+                <Textarea value={editNominalAlasan} onChange={(e) => setEditNominalAlasan(e.target.value)} placeholder="Kenapa nominal pembayaran ini diedit? (wajib — tampil di kolom Alasan Edit)" rows={2} maxLength={500} />
+              </div>
+              {editNominalError && <p className="text-sm text-destructive">{editNominalError}</p>}
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setEditNominalOpen(false);
+                setEditNominalTarget(null);
+              }}
+              disabled={editNominalSubmitting}>
+              Batal
+            </Button>
+            <Button onClick={handleEditNominalSubmit} disabled={editNominalSubmitting || editNominalLoading || editNominalRows.length === 0}>
+              {editNominalSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {editNominalSubmitting ? 'Menyimpan...' : 'Simpan Edit'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -1010,6 +1319,33 @@ function PenerimaanTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
   const [cancelSubmitting, setCancelSubmitting] = useState(false);
+
+  // === Update #081 — EXPORT EXCEL daftar Penerimaan (filter aktif). ===
+  const [exportBusy, setExportBusy] = useState(false);
+  const exportParams = useMemo(() => {
+    const params = new URLSearchParams();
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (statusFilter && statusFilter !== 'ALL') params.set('status', statusFilter);
+    if (kasBankFilter) params.set('kas_bank_id', kasBankFilter);
+    if (dateFrom) params.set('tanggal_from', dateFrom);
+    if (dateTo) params.set('tanggal_to', dateTo);
+    if (jenisFilter) params.set('jenis_transaksi', jenisFilter);
+    return params.toString();
+  }, [debouncedSearch, statusFilter, kasBankFilter, dateFrom, dateTo, jenisFilter]);
+
+  const handleExportExcel = useCallback(async () => {
+    if (exportBusy) return;
+    setExportBusy(true);
+    try {
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      const name = await downloadFile(`/kas-bank/penerimaan/export?${exportParams}`, `penerimaan-${stamp}.xlsx`);
+      toast.success(`Export Excel tersimpan: ${name}`);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.detail : 'Gagal export Excel');
+    } finally {
+      setExportBusy(false);
+    }
+  }, [exportBusy, exportParams]);
 
   // ── Tab store ──
   const openFormTab = useTabStore((s) => s.openFormTab);
@@ -1153,6 +1489,10 @@ function PenerimaanTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
         {/* Update #16 — "Cetak Daftar Penerimaan" sesuai filter aktif */}
         <Button size="sm" variant="outline" className="gap-2" onClick={openRincianCetakTab}>
           <Printer className="h-4 w-4" /> Cetak Daftar
+        </Button>
+        {/* === Update #081 — export Excel daftar Penerimaan (filter aktif) === */}
+        <Button size="sm" variant="outline" className="gap-2" onClick={handleExportExcel} disabled={exportBusy || loading} title="Export daftar penerimaan (filter aktif) ke Excel">
+          {exportBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />} Excel
         </Button>
       </div>
 

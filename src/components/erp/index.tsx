@@ -1182,6 +1182,10 @@ function CetakTab({ type, id, filters, initialJenis }: { type: CetakType; id?: s
   // Update cetak "Rincian Pembayaran": seluruh pembayaran sesuai filter + jenis
   const [allPembayaran, setAllPembayaran] = useState<PembayaranKasResponse[] | null>(null);
   const [filterKasBankNama, setFilterKasBankNama] = useState('');
+  // === Update #081 — Saldo Sisa untuk Cetak Daftar Pembayaran: saldo kas/bank
+  // terpilih saat cetak (filter semua → gabungan seluruh kas/bank aktif). ===
+  const [saldoSisa, setSaldoSisa] = useState<number | null>(null);
+  const [saldoSisaLabel, setSaldoSisaLabel] = useState('');
   const [jenis, setJenis] = useState<RincianJenis>(initialJenis || 'lain');
 
   // Unique element id for the PDF template (so multiple cetak tabs don't collide)
@@ -1229,11 +1233,25 @@ function CetakTab({ type, id, filters, initialJenis }: { type: CetakType; id?: s
             const kb = await api.get<KasBankAkunResponse[]>('/master/kas-bank-dropdown');
             const found = kb.find((k) => k.id === f.kasBankId);
             setFilterKasBankNama(found?.akunPerkiraan?.nama || found?.nama || '');
+            // === Update #081 — saldo sisa kas/bank terpilih (saat cetak). ===
+            setSaldoSisa(found ? Number(found.saldo) || 0 : null);
+            setSaldoSisaLabel(found ? found.akunPerkiraan?.nama || found.nama || '' : '');
           } catch {
             setFilterKasBankNama('');
+            setSaldoSisa(null);
           }
         } else {
           setFilterKasBankNama('');
+          // === Update #081 — tanpa kas/bank terpilih: saldo sisa = GABUNGAN
+          // seluruh kas/bank aktif. ===
+          try {
+            const kb = await api.get<KasBankAkunResponse[]>('/master/kas-bank-dropdown');
+            const total = kb.reduce((s, k) => s + (Number(k.saldo) || 0), 0);
+            setSaldoSisa(total);
+            setSaldoSisaLabel('Semua Kas/Bank');
+          } catch {
+            setSaldoSisa(null);
+          }
         }
       } else if (type === 'pembayaran') {
         const res = await api.get<PembayaranKasResponse>(`/kas-bank/pembayaran/${id}`);
@@ -1337,9 +1355,12 @@ function CetakTab({ type, id, filters, initialJenis }: { type: CetakType; id?: s
       filterStatus: filters?.status && filters.status !== 'ALL' ? STATUS_LABELS[filters.status] || filters.status : '',
       jenis,
       items,
-      total: items.reduce((s, r) => s + r.nilai, 0)
+      total: items.reduce((s, r) => s + r.nilai, 0),
+      // === Update #081 — Saldo Sisa (baris setelah Total di laporan). ===
+      saldoSisa,
+      saldoSisaLabel
     };
-  }, [type, allPembayaran, jenis, filters, filterKasBankNama]);
+  }, [type, allPembayaran, jenis, filters, filterKasBankNama, saldoSisa, saldoSisaLabel]);
 
   const handleDownload = useCallback(async () => {
     setDownloading(true);

@@ -1519,6 +1519,24 @@ export interface PembayaranKasCreate {
   jenisTransaksi?: JenisTransaksiKas;
 }
 
+// ═══ Update #081 — edit nominal Pembayaran (kolom Aksi daftar) ═══
+// Dokumen DRAFT: rincian & total diganti. Dokumen SELESAI: jurnal lama
+// otomatis dibalik + jurnal baru diposting ulang di tanggal dokumen.
+export interface PembayaranEditNominalRequest {
+  rincian: PembayaranRincianCreate[];
+  /** Alasan kenapa nominal diedit — WAJIB (kolom "Alasan Edit" di daftar). */
+  alasan: string;
+}
+
+// ═══ Update #081 — edit nominal Pembayaran (kolom Aksi daftar) ═══
+// Dokumen DRAFT: rincian & total diganti. Dokumen SELESAI: jurnal lama
+// otomatis dibalik + jurnal baru diposting ulang di tanggal dokumen.
+export interface PembayaranEditNominalRequest {
+  rincian: PembayaranRincianCreate[];
+  /** Alasan kenapa nominal diedit — WAJIB (kolom "Alasan Edit" di daftar). */
+  alasan: string;
+}
+
 // ── Payment Allocation (Phase 1.B) ─────────────────────────────────────────
 // Field `alokasi` di PembayaranKasResponse & PenerimaanKasResponse dipakai
 // backend untuk menyimpan informasi settlement (pelunasan invoice via kas/bank).
@@ -1587,6 +1605,10 @@ export interface PembayaranKasResponse {
   jurnal?: { id: string; noJurnal: string } | null;
   // === Update #02 — jenis transaksi ===
   jenisTransaksi?: string;
+  // === Update #081 — jejak edit nominal (kolom "Alasan Edit" di daftar) ===
+  alasanEdit?: string | null;
+  editedAt?: string | null;
+  editedBy?: { id: string; username: string; namaLengkap: string } | null;
 }
 
 export interface PenerimaanRincianCreate {

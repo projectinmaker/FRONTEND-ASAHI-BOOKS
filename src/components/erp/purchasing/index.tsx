@@ -2063,7 +2063,15 @@ function InvoiceCreateForm() {
     if (!fSupplierId) errs.supplierId = 'Supplier wajib diisi';
     if (!fTanggal) errs.tanggal = 'Tanggal wajib diisi';
     if (!fNoFaktur.trim()) errs.noFaktur = 'No Faktur wajib diisi';
-    if (!fDetail.some((r) => r.barangId)) errs.detail = 'Minimal 1 barang harus dipilih';
+    // === Update #081 — item BEBAS (non-ROP / tanpa master barang, #076) ikut
+    // dihitung sebagai baris valid: sebelumnya validasi hanya menghitung baris
+    // ber-barangId sehingga PO yang seluruh itemnya bebas (dibuat tanpa ROP)
+    // SELALU ditolak "Minimal 1 barang harus dipilih" padahal barisnya ada
+    // (laporan user: invoice gagal dibuat baik langsung dari PO maupun
+    // PO→LPPB→Penerimaan→Invoice). Baris valid = barang master TERPILIH atau
+    // item bebas yang punya nama (mirror filter submit di bawah). ===
+    const hasValidDetailRow = fDetail.some((r) => r.barangId || (r.bebas && (r.itemNama || r.barangNama || '').trim()));
+    if (!hasValidDetailRow) errs.detail = 'Minimal 1 barang harus dipilih';
     if (Object.keys(errs).length) {
       setFormErrors(errs);
       // === Update #049 — navigasi otomatis: scroll + fokus ke field wajib

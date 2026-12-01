@@ -141,6 +141,11 @@ export interface RincianPembayaranData {
   jenis: 'lain' | 'pemasok' | 'semua';
   items: RincianPembayaranItem[];
   total: number;
+  /** === Update #081 — Saldo Sisa setelah Total: saldo kas/bank terpilih
+   * saat cetak ('' semua kas/bank → gabungan). Null = tidak ditampilkan. */
+  saldoSisa?: number | null;
+  /** Label sumber saldo (mis. "Kas Kecil" / "Semua Kas/Bank") — #081. */
+  saldoSisaLabel?: string;
 }
 
 // ─── Shared Styles ───────────────────────────────────────────────────────────
@@ -255,6 +260,10 @@ export function TransferBankPDFTemplate({ data, elementId = 'pdf-content' }: { d
           <div style={{ whiteSpace: 'pre-wrap' }}>{data.keterangan}</div>
         </div>
       )}
+
+      {/* === Update #081 — tanda tangan formulir Pindah Buku (permintaan
+          user): Disiapkan, Disetujui, Dibayar, Diterima — 4 kolom. */}
+      <SignatureRow labels={['Disiapkan oleh', 'Disetujui oleh', 'Dibayar oleh', 'Diterima oleh']} />
 
       {/* Indikator halaman digambar otomatis oleh jsPDF di kanan bawah
           (lihat generatePDF di src/lib/pdf-utils.ts) — berlaku semua dokumen. */}
@@ -636,6 +645,18 @@ export function RincianPembayaranPDFTemplate({ data, elementId = 'pdf-content' }
             </td>
             <td style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Rp {formatNumber(total)}</td>
           </tr>
+          {/* === Update #081 — baris Saldo Sisa setelah Total (permintaan user:
+              "di cetakan Cetak Daftar tambahkan saldo sisanya berapa ya setelah
+              kolom total"). Saldo = saldo kas/bank terpilih saat cetak (filter
+              semua → gabungan seluruh kas/bank). */}
+          {data.saldoSisa != null && (
+            <tr style={{ background: '#f0fdf4' }}>
+              <td colSpan={7} style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold' }}>
+                Saldo Sisa {data.saldoSisaLabel ? `(${data.saldoSisaLabel})` : ''}
+              </td>
+              <td style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Rp {formatNumber(data.saldoSisa)}</td>
+            </tr>
+          )}
         </tbody>
       </table>
 
