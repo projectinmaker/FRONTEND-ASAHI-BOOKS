@@ -1,8 +1,16 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { formatNumber, formatDate, terbilang, DOC_TITLE_FONT_SIZE } from '@/lib/pdf-utils';
 // Update ASAHI: header cetak pakai identitas perusahaan dinamis (Pengaturan → Profil Perusahaan)
 import { CompanyBrand } from '@/components/erp/company-brand';
+// === Update #083 — RincianPembayaranPDFTemplate jadi MANDIRI untuk baris
+// Saldo Sisa: bila pemanggil tidak mengirim prop saldoSisaRows (prop opsional
+// #082), komponen mengambil sendiri saldo dari /master/kas-bank-dropdown
+// supaya baris Saldo Sisa (Kas Kecil & Kas Besar) PASTI muncul di laporan
+// Cetak Daftar — tidak lagi tergantung file pemanggil ikut ter-update. ===
+import { api } from '@/lib/api';
+import type { KasBankAkunResponse } from '@/types/api';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -583,10 +591,68 @@ export function PenerimaanKasPDFTemplate({ data, elementId = 'pdf-content' }: { 
 // Konten mengacu contoh klien (no bukti, keterangan, penerima, jumlah, total) —
 // tata letak mengikuti standar cetak ERP (header CompanyBrand + info periode).
 
+// === Update #083 — pemilih saldo Kas Kecil / Kas Besar LOKAL di template
+// ini (mirror logika pemanggil): baris "Saldo Sisa" laporan Cetak Daftar
+// tidak boleh hilang hanya karena pemanggilnya belum ter-update / belum
+// mengirim prop saldoSisaRows. ===
+const _saldoSisaNorm = (s: string | null | undefined) =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+const SALDO_SISA_FALLBACK_ROWS: { label: string; nilai: number | null }[] = [
+  { label: 'Kas Kecil', nilai: null },
+  { label: 'Kas Besar', nilai: null }
+];
+function _pickSaldoKasKecilKasBesar(kb: KasBankAkunResponse[]): { label: string; nilai: number | null }[] {
+  const pick = (key: string, fallbackLabel: string) => {
+    // Cocokkan nama KasBankAkun ATAU nama COA-nya (contains, case-insensitive,
+    // abaikan spasi/tanda baca) — lalu jumlahkan saldo semua yang cocok.
+    const matches = kb.filter((k) => {
+      const n1 = _saldoSisaNorm(k.nama);
+      const n2 = _saldoSisaNorm(k.akunPerkiraan?.nama);
+      return n1 === key || n2 === key || n1.includes(key) || n2.includes(key);
+    });
+    if (!matches.length) return { label: fallbackLabel, nilai: null as number | null };
+    return {
+      label: matches[0].akunPerkiraan?.nama || matches[0].nama || fallbackLabel,
+      nilai: matches.reduce((s, k) => s + (Number(k.saldo) || 0), 0)
+    };
+  };
+  return [pick('kaskecil', 'Kas Kecil'), pick('kasbesar', 'Kas Besar')];
+}
+
 export function RincianPembayaranPDFTemplate({ data, elementId = 'pdf-content' }: { data: RincianPembayaranData; elementId?: string }) {
   const total = data.items.reduce((s, r) => s + (Number(r.nilai) || 0), 0);
   const judul = data.jenis === 'lain' ? 'Rincian Pembayaran Lain' : data.jenis === 'pemasok' ? 'Rincian Bayar Pemasok' : 'Rincian Pembayaran';
   const periode = data.periodeDari || data.periodeSampai ? `Dari ${data.periodeDari ? formatDate(data.periodeDari) : 'awal'} s/d ${data.periodeSampai ? formatDate(data.periodeSampai) : 'sekarang'}` : 'Semua Tanggal';
+
+  // === Update #083 — baris Saldo Sisa PASTI muncul (fix "masih belum muncul"
+  // setelah #082): prioritas prop saldoSisaRows dari pemanggil; bila kosong
+  // (pemanggil versi lama / data belum sampai), komponen mengambil sendiri
+  // saldo Kas Kecil & Kas Besar dari /master/kas-bank-dropdown (sumber saldo
+  // GL yang sama dengan kartu saldo halaman Kas & Bank). Dua baris SLALU
+  // dirender setelah baris Total — nilai tampil "-" bila saldo belum
+  // termuat/gagal diambil, bukan barisnya hilang. ===
+  const propRows = data.saldoSisaRows ?? [];
+  const [selfRows, setSelfRows] = useState<{ label: string; nilai: number | null }[]>(SALDO_SISA_FALLBACK_ROWS);
+  useEffect(() => {
+    if (propRows.length > 0) return; // prop terisi — tidak perlu ambil sendiri
+    let cancelled = false;
+    api
+      .get<KasBankAkunResponse[]>('/master/kas-bank-dropdown')
+      .then((kb) => {
+        if (!cancelled && Array.isArray(kb) && kb.length) {
+          setSelfRows(_pickSaldoKasKecilKasBesar(kb));
+        }
+      })
+      .catch(() => {
+        /* biarkan baris tampil "-" — laporan tetap tercetak lengkap */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [propRows.length]);
+  const saldoSisaRows = propRows.length > 0 ? propRows : selfRows;
 
   return (
     <div id={elementId} className="bg-white text-black p-8 min-w-[210mm]" style={rootStyle}>
@@ -645,11 +711,13 @@ export function RincianPembayaranPDFTemplate({ data, elementId = 'pdf-content' }
             </td>
             <td style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Rp {formatNumber(total)}</td>
           </tr>
-          {/* === Update #082 — baris Saldo Sisa setelah Total: KHUSUS Kas
+          {/* === Update #082/#083 — baris Saldo Sisa setelah Total: KHUSUS Kas
               Kecil & Kas Besar (permintaan user: "yang diambil sisa saldonya
-              berapa Kas Kecil dan Kas Besar saja dulu"). Baris selalu
-              dirender setelah baris Total; nilai "-" bila saldo tak tersedia. */}
-          {(data.saldoSisaRows ?? []).map((row) => (
+              berapa Kas Kecil dan Kas Besar saja dulu"). Dua baris SLALU
+              dirender setelah baris Total (tidak pernah hilang); nilai "-"
+              bila saldo tak tersedia. #083: sumbernya prop pemanggil BILA ada,
+              kalau tidak ada diambil sendiri (self-fetch) — lihat atas. */}
+          {saldoSisaRows.map((row) => (
             <tr key={`saldo-${row.label}`} style={{ background: '#f0fdf4' }}>
               <td colSpan={7} style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold' }}>
                 Saldo Sisa ({row.label})
