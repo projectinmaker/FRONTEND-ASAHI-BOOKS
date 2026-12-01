@@ -13,6 +13,10 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
 import { formatRp, todayStr, terbilang } from '@/lib/pdf-utils';
+// === Update #082 — normalisasi Decimal-string backend ("5000000.00") saat
+// memuat data edit Pindah Buku (parse strip-digit lama menjadikan nilai
+// ×100 — bug kelas sama dengan dialog Edit Nominal Pembayaran). ===
+import { trimDecimalString } from '@/lib/money';
 import { api, ApiError } from '@/lib/api';
 import { toast } from 'sonner';
 import { useTabStore } from '@/store/tab-store';
@@ -132,6 +136,15 @@ interface TransferBankDraftData {
   informasi: string;
 }
 
+// === Update #082 — parse nilai canonical (string Decimal backend
+// "5000000.00" maupun digit CurrencyInput "5000000") TANPA membuang titik
+// desimal — parse lama parseInt(replace(/\D/g)) menjadikan "5000000.00" →
+// 500000000 (×100) saat form edit memuat nilai dari backend. ===
+const parseNominal = (v: string | null | undefined): number => {
+  const n = parseFloat(String(v ?? '').replace(/,/g, '.'));
+  return Number.isFinite(n) ? n : 0;
+};
+
 export default function TransferBankForm({ mode, id }: Props) {
   const activeTabId = useTabStore((s) => s.activeTabId);
   const closeTab = useTabStore((s) => s.closeTab);
@@ -213,8 +226,8 @@ export default function TransferBankForm({ mode, id }: Props) {
   }, []);
 
   // ── Derived values ──
-  const nilaiTransferNum = useMemo(() => (nilaiTransfer ? parseInt(nilaiTransfer.replace(/\D/g, ''), 10) || 0 : 0), [nilaiTransfer]);
-  const biayaTransferNum = useMemo(() => (biayaTransfer ? parseInt(biayaTransfer.replace(/\D/g, ''), 10) || 0 : 0), [biayaTransfer]);
+  const nilaiTransferNum = useMemo(() => (nilaiTransfer ? parseNominal(nilaiTransfer) : 0), [nilaiTransfer]);
+  const biayaTransferNum = useMemo(() => (biayaTransfer ? parseNominal(biayaTransfer) : 0), [biayaTransfer]);
   const terbilangText = useMemo(() => terbilang(nilaiTransferNum), [nilaiTransferNum]);
   const keKasBankOptions = useMemo(() => kasBankOptions.filter((opt) => opt.id !== dariKasBankId), [kasBankOptions, dariKasBankId]);
 
@@ -247,8 +260,10 @@ export default function TransferBankForm({ mode, id }: Props) {
         setTanggal(res.tanggal);
         setDariKasBankId(res.dariKasBankId);
         setKeKasBankId(res.keKasBankId);
-        setNilaiTransfer(String(res.nilaiTransfer));
-        setBiayaTransfer(res.biayaTransfer > 0 ? String(res.biayaTransfer) : '');
+        // === Update #082 — normalisasi Decimal-string ("5000000.00" →
+        // "5000000") agar terbilang & payload tidak menjadi ×100. ===
+        setNilaiTransfer(trimDecimalString(res.nilaiTransfer, ''));
+        setBiayaTransfer(res.biayaTransfer > 0 ? trimDecimalString(res.biayaTransfer, '') : '');
         setInformasi(res.informasi || '');
         setEditNoTransfer(res.noTransfer);
         setEditStatus(res.status);

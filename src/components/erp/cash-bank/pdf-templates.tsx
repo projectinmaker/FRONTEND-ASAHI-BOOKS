@@ -141,11 +141,11 @@ export interface RincianPembayaranData {
   jenis: 'lain' | 'pemasok' | 'semua';
   items: RincianPembayaranItem[];
   total: number;
-  /** === Update #081 — Saldo Sisa setelah Total: saldo kas/bank terpilih
-   * saat cetak ('' semua kas/bank → gabungan). Null = tidak ditampilkan. */
-  saldoSisa?: number | null;
-  /** Label sumber saldo (mis. "Kas Kecil" / "Semua Kas/Bank") — #081. */
-  saldoSisaLabel?: string;
+  /** === Update #082 — baris Saldo Sisa setelah Total: KHUSUS Kas Kecil &
+   * Kas Besar (permintaan user: "yang diambil sisa saldonya berapa Kas
+   * Kecil dan Kas Besar saja dulu" — tidak lagi mengikuti filter kas/bank).
+   * nilai null = saldo tidak tersedia (tampil "-"). */
+  saldoSisaRows?: { label: string; nilai: number | null }[];
 }
 
 // ─── Shared Styles ───────────────────────────────────────────────────────────
@@ -645,18 +645,18 @@ export function RincianPembayaranPDFTemplate({ data, elementId = 'pdf-content' }
             </td>
             <td style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Rp {formatNumber(total)}</td>
           </tr>
-          {/* === Update #081 — baris Saldo Sisa setelah Total (permintaan user:
-              "di cetakan Cetak Daftar tambahkan saldo sisanya berapa ya setelah
-              kolom total"). Saldo = saldo kas/bank terpilih saat cetak (filter
-              semua → gabungan seluruh kas/bank). */}
-          {data.saldoSisa != null && (
-            <tr style={{ background: '#f0fdf4' }}>
+          {/* === Update #082 — baris Saldo Sisa setelah Total: KHUSUS Kas
+              Kecil & Kas Besar (permintaan user: "yang diambil sisa saldonya
+              berapa Kas Kecil dan Kas Besar saja dulu"). Baris selalu
+              dirender setelah baris Total; nilai "-" bila saldo tak tersedia. */}
+          {(data.saldoSisaRows ?? []).map((row) => (
+            <tr key={`saldo-${row.label}`} style={{ background: '#f0fdf4' }}>
               <td colSpan={7} style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold' }}>
-                Saldo Sisa {data.saldoSisaLabel ? `(${data.saldoSisaLabel})` : ''}
+                Saldo Sisa ({row.label})
               </td>
-              <td style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Rp {formatNumber(data.saldoSisa)}</td>
+              <td style={{ ...cellStyle, textAlign: 'right', fontWeight: 'bold', whiteSpace: 'nowrap' }}>{row.nilai == null ? '-' : `Rp ${formatNumber(row.nilai)}`}</td>
             </tr>
-          )}
+          ))}
         </tbody>
       </table>
 

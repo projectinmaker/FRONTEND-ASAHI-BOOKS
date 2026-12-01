@@ -1165,6 +1165,35 @@ type RincianJenis = 'lain' | 'pemasok' | 'semua';
 
 const STATUS_LABELS: Record<string, string> = { DRAFT: 'Draft', DIPROSES: 'Diproses', SELESAI: 'Selesai', BATAL: 'Batal' };
 
+// === Update #082 — pemilih saldo Kas Kecil / Kas Besar untuk baris "Saldo
+// Sisa" laporan Rincian Pembayaran (Cetak Daftar). Permintaan user: "yang
+// diambil sisa saldonya berapa Kas Kecil dan Kas Besar saja dulu". ===
+const _saldoSisaNorm = (s: string | null | undefined) =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+const _SALDO_SISA_FALLBACK_ROWS: { label: string; nilai: number | null }[] = [
+  { label: 'Kas Kecil', nilai: null },
+  { label: 'Kas Besar', nilai: null }
+];
+function _pickSaldoKasKecilKasBesar(kb: KasBankAkunResponse[]): { label: string; nilai: number | null }[] {
+  const pick = (key: string, fallbackLabel: string) => {
+    // Cocokkan nama KasBankAkun ATAU nama COA-nya (contains, case-insensitive,
+    // abaikan spasi/tanda baca) — lalu jumlahkan saldo semua yang cocok.
+    const matches = kb.filter((k) => {
+      const n1 = _saldoSisaNorm(k.nama);
+      const n2 = _saldoSisaNorm(k.akunPerkiraan?.nama);
+      return n1 === key || n2 === key || n1.includes(key) || n2.includes(key);
+    });
+    if (!matches.length) return { label: fallbackLabel, nilai: null as number | null };
+    return {
+      label: matches[0].akunPerkiraan?.nama || matches[0].nama || fallbackLabel,
+      nilai: matches.reduce((s, k) => s + (Number(k.saldo) || 0), 0)
+    };
+  };
+  return [pick('kaskecil', 'Kas Kecil'), pick('kasbesar', 'Kas Besar')];
+}
+
 function CetakTab({ type, id, filters, initialJenis }: { type: CetakType; id?: string; filters?: RincianPembayaranFilters; initialJenis?: RincianJenis }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1182,10 +1211,10 @@ function CetakTab({ type, id, filters, initialJenis }: { type: CetakType; id?: s
   // Update cetak "Rincian Pembayaran": seluruh pembayaran sesuai filter + jenis
   const [allPembayaran, setAllPembayaran] = useState<PembayaranKasResponse[] | null>(null);
   const [filterKasBankNama, setFilterKasBankNama] = useState('');
-  // === Update #081 — Saldo Sisa untuk Cetak Daftar Pembayaran: saldo kas/bank
-  // terpilih saat cetak (filter semua → gabungan seluruh kas/bank aktif). ===
-  const [saldoSisa, setSaldoSisa] = useState<number | null>(null);
-  const [saldoSisaLabel, setSaldoSisaLabel] = useState('');
+  // === Update #082 — Saldo Sisa Cetak Daftar Pembayaran: KHUSUS Kas Kecil &
+  // Kas Besar (saldo GL terkini dari /master/kas-bank-dropdown — tidak lagi
+  // mengikuti kas/bank yang dipilih di filter laporan). ===
+  const [saldoSisaRows, setSaldoSisaRows] = useState<{ label: string; nilai: number | null }[]>([]);
   const [jenis, setJenis] = useState<RincianJenis>(initialJenis || 'lain');
 
   // Unique element id for the PDF template (so multiple cetak tabs don't collide)
@@ -1227,31 +1256,23 @@ function CetakTab({ type, id, filters, initialJenis }: { type: CetakType; id?: s
           skip += limit;
         }
         setAllPembayaran(all);
-        // Resolve nama kas/bank terpilih untuk baris info laporan
-        if (f.kasBankId) {
-          try {
-            const kb = await api.get<KasBankAkunResponse[]>('/master/kas-bank-dropdown');
+        // === Update #082 — Saldo Sisa KHUSUS Kas Kecil & Kas Besar. Sumber:
+        // /master/kas-bank-dropdown (saldo GL terkini — sumber yang sama dengan
+        // kartu saldo di halaman Kas & Bank, terbukti jalan di lingkungan
+        // user). Baris tetap muncul (nilai "-") bila datanya tak tersedia —
+        // memperbaiki laporan "Saldo Sisa belum muncul" setelah #081. ===
+        try {
+          const kb = await api.get<KasBankAkunResponse[]>('/master/kas-bank-dropdown');
+          if (f.kasBankId) {
             const found = kb.find((k) => k.id === f.kasBankId);
             setFilterKasBankNama(found?.akunPerkiraan?.nama || found?.nama || '');
-            // === Update #081 — saldo sisa kas/bank terpilih (saat cetak). ===
-            setSaldoSisa(found ? Number(found.saldo) || 0 : null);
-            setSaldoSisaLabel(found ? found.akunPerkiraan?.nama || found.nama || '' : '');
-          } catch {
+          } else {
             setFilterKasBankNama('');
-            setSaldoSisa(null);
           }
-        } else {
+          setSaldoSisaRows(_pickSaldoKasKecilKasBesar(kb));
+        } catch {
           setFilterKasBankNama('');
-          // === Update #081 — tanpa kas/bank terpilih: saldo sisa = GABUNGAN
-          // seluruh kas/bank aktif. ===
-          try {
-            const kb = await api.get<KasBankAkunResponse[]>('/master/kas-bank-dropdown');
-            const total = kb.reduce((s, k) => s + (Number(k.saldo) || 0), 0);
-            setSaldoSisa(total);
-            setSaldoSisaLabel('Semua Kas/Bank');
-          } catch {
-            setSaldoSisa(null);
-          }
+          setSaldoSisaRows(_SALDO_SISA_FALLBACK_ROWS);
         }
       } else if (type === 'pembayaran') {
         const res = await api.get<PembayaranKasResponse>(`/kas-bank/pembayaran/${id}`);
@@ -1356,11 +1377,11 @@ function CetakTab({ type, id, filters, initialJenis }: { type: CetakType; id?: s
       jenis,
       items,
       total: items.reduce((s, r) => s + r.nilai, 0),
-      // === Update #081 — Saldo Sisa (baris setelah Total di laporan). ===
-      saldoSisa,
-      saldoSisaLabel
+      // === Update #082 — baris Saldo Sisa Kas Kecil & Kas Besar (setelah
+      // baris Total di laporan). ===
+      saldoSisaRows
     };
-  }, [type, allPembayaran, jenis, filters, filterKasBankNama, saldoSisa, saldoSisaLabel]);
+  }, [type, allPembayaran, jenis, filters, filterKasBankNama, saldoSisaRows]);
 
   const handleDownload = useCallback(async () => {
     setDownloading(true);

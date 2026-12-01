@@ -20,6 +20,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 // === Update #081 — CurrencyInput untuk dialog edit nominal Pembayaran ===
 import { CurrencyInput } from '@/components/ui/currency-input';
+// === Update #082 — normalisasi Decimal-string backend ("50000.00" → "50000")
+// untuk nilai rincian dialog Edit Nominal. ===
+import { trimDecimalString } from '@/lib/money';
 import { formatRp, formatDate, generatePDF } from '@/lib/pdf-utils';
 import { TransferBankPDFTemplate, PembayaranKasPDFTemplate, PenerimaanKasPDFTemplate, RincianPembayaranPDFTemplate, RincianPenerimaanPDFTemplate, VoucherMemorialPDFTemplate, type TransferBankData, type PembayaranKasData, type PenerimaanKasData, type RincianPembayaranData, type RincianPembayaranItem, type RincianPenerimaanData, type RincianPenerimaanItem, type VoucherMemorialData } from '@/components/erp/cash-bank/pdf-templates';
 import { FormTabShell } from '@/components/erp/form-tab-shell';
@@ -46,6 +49,19 @@ import type { WorkflowResponse } from '@/types/api';
 // ─── Constants ───────────────────────────────────────────────────────────
 
 const PAGE_SIZE = 100;
+
+// === Update #082 — FIX bug perhitungan dialog Edit Nominal (#081). ===
+// Rincian dari backend memuat Decimal-string ("50000.00"); parse lama
+// parseInt(nilai.replace(/\D/g, '')) ikut membuang TITIK DESIMAL sehingga
+// "50000.00" → 5000000 (×100). Akibatnya "Total baru" di dialog salah
+// (mis. 50.000 + 20.000 + 150.000 tampil Rp 22.000.000) DAN nilai yang
+// dikirim ke backend ikut ×100 — termasuk saat salah satu baris
+// dikurangi/ditambah (baris yang tidak disentuh tetap salah). Parse
+// canonical ini menjaga desimal dan dipakai di total, validasi & submit.
+const parseNilaiCanonical = (v: string | null | undefined): number => {
+  const n = parseFloat(String(v ?? '').replace(/,/g, '.'));
+  return Number.isFinite(n) ? n : 0;
+};
 
 // ─── Shared UI ─────────────────────────────────────────────────────────────
 
@@ -1006,7 +1022,10 @@ function PembayaranTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
           akunKode: r.akunPerkiraan?.kode || '-',
           akunNama: r.akunPerkiraan?.nama || '-',
           akunPerkiraanId: r.akunPerkiraanId,
-          nilai: String(r.nilai ?? 0),
+          // === Update #082 — normalisasi Decimal-string backend ("50000.00"
+          // → "50000") agar tampilan CurrencyInput & perhitungan total benar
+          // (bug #081: titik desimal ikut ter-strip → nilai ×100). ===
+          nilai: trimDecimalString(r.nilai, '0'),
           keterangan: r.keterangan || ''
         }))
       );
@@ -1024,7 +1043,8 @@ function PembayaranTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
       setEditNominalError('Alasan edit wajib diisi');
       return;
     }
-    const hasEmptyNilai = editNominalRows.some((r) => !r.nilai || parseInt(r.nilai.replace(/\D/g, ''), 10) <= 0);
+    // === Update #082 — validasi memakai parse canonical (bukan strip-digit). ===
+    const hasEmptyNilai = editNominalRows.some((r) => parseNilaiCanonical(r.nilai) <= 0);
     if (hasEmptyNilai) {
       setEditNominalError('Semua baris rincian harus bernilai lebih dari 0');
       return;
@@ -1034,7 +1054,8 @@ function PembayaranTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
       const payload: PembayaranEditNominalRequest = {
         rincian: editNominalRows.map((r) => ({
           akunPerkiraanId: r.akunPerkiraanId,
-          nilai: parseInt(r.nilai.replace(/\D/g, ''), 10) || 0,
+          // === Update #082 — nilai dikirim sesuai angka asli (bukan ×100). ===
+          nilai: parseNilaiCanonical(r.nilai),
           keterangan: r.keterangan.trim() || undefined
         })),
         alasan: editNominalAlasan.trim()
@@ -1260,7 +1281,9 @@ function PembayaranTab({ kasBankOptions, coaOptions, refreshKey }: { kasBankOpti
                 <div className="w-full max-w-sm space-y-1 rounded-md bg-muted/40 px-3 py-2 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Total baru:</span>
-                    <span className="font-mono font-semibold">{formatRp(editNominalRows.reduce((s, r) => s + (parseInt(r.nilai.replace(/\D/g, ''), 10) || 0), 0))}</span>
+                    {/* === Update #082 — total dihitung dengan parse canonical
+                        (fix bug ×100 pada baris yang belum disentuh). === */}
+                    <span className="font-mono font-semibold">{formatRp(editNominalRows.reduce((s, r) => s + parseNilaiCanonical(r.nilai), 0))}</span>
                   </div>
                 </div>
               </div>
