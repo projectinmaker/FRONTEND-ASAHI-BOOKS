@@ -22,7 +22,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SearchableDropdown, type SearchableDropdownOption } from '@/components/ui/searchable-dropdown';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { FileText, Plus, Trash2, Search, ChevronLeft, ChevronRight, Loader2, Pencil, Printer, Download, Info, Package, Type, History } from 'lucide-react';
 import { formatRp, formatDate, todayStr, generatePDF, fileSafeNo } from '@/lib/pdf-utils';
 import { api, PaginatedResponse, ApiError } from '@/lib/api';
@@ -44,7 +43,7 @@ import { DraftIndicator } from '@/components/erp/draft-indicator';
 import { FormTabShell } from '@/components/erp/form-tab-shell';
 import { HardDeleteCancelDialog } from '@/components/erp/hard-delete-cancel-dialog';
 import { PenawaranPDFTemplate, type PenawaranData, type DetailRow, type BiayaTambahan } from '@/components/erp/sales/pdf-templates';
-import type { PenawaranResponse, PenawaranCreate, PenawaranDetailCreate, PelangganDropdown, SyaratBayarResponse, BarangDropdown, BarangResponse, SatuanResponse, TransaksiBiayaCreate, HardDeleteResponse, PenawaranKatalogItemResponse, NomorQuotationPreviewResponse, PenawaranSoRingkas } from '@/types/api';
+import type { PenawaranResponse, PenawaranCreate, PenawaranRevisiCreate, PenawaranDetailCreate, PelangganDropdown, SyaratBayarResponse, BarangDropdown, BarangResponse, SatuanResponse, TransaksiBiayaCreate, HardDeleteResponse, PenawaranKatalogItemResponse, NomorQuotationPreviewResponse, PenawaranSoRingkas } from '@/types/api';
 // Update #4 — auto-fill alamat & syarat bayar dari master saat pelanggan dipilih
 import { findPartyMaster, AUTOFILL_HINT } from '@/lib/party-autofill';
 // Update #007 — quick add master data langsung dari form transaksi
@@ -631,7 +630,9 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
   // SO ini dengan field DP/Pelunasan. ===
   const handleBuatSo = useCallback(
     (d: PenawaranResponse) => {
-      const rev = d.revisiKe && d.revisiKe > 1 ? ` Rev. ${d.revisiKe}` : '';
+      // === Update #087 — label "Rev. N" = revisiKe − 1 (revisi pertama
+      // tampil "Rev. 1"; dokumen asal tanpa label). ===
+      const rev = d.revisiKe && d.revisiKe > 1 ? ` Rev. ${d.revisiKe - 1}` : '';
       openFormTab({
         title: `Buat SO — ${d.noPenawaran}${rev}`,
         module: 'sales',
@@ -647,40 +648,34 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
   );
 
   // ══════════════════════════════════════════════════════════════════
-  // === Update #032 — REVISI PENAWARAN: dokumen baru nomor sama (Rev. N) ===
-  // Hanya untuk status SELESAI (DRAFT cukup diedit; DIREVISI terkunci).
-  // === Update #086 — hasil revisi LANGSUNG FINAL (SELESAI, mirror create
-  // penawaran baru): siap dibuatkan SO / direvisi lagi; perubahan isi
-  // berikutnya lewat revisi baru. Dokumen asal → DIREVISI + list direfresh.
-  // ══════════════════════════════════════════════════════════════════
-  const [revisiTarget, setRevisiTarget] = useState<PenawaranResponse | null>(null);
-  const [revisiSubmitting, setRevisiSubmitting] = useState(false);
-
-  const handleRevisi = useCallback(async () => {
-    if (!revisiTarget) return;
-    setRevisiSubmitting(true);
-    try {
-      const baru = await api.post<PenawaranResponse>(`/penjualan/penawaran/${revisiTarget.id}/revisi`);
-      toast.success(`Revisi penawaran dibuat: ${baru.noPenawaran} Rev. ${baru.revisiKe}`, {
-        description: 'Dokumen baru berstatus SELESAI / FINAL (Update #086) — siap dibuatkan SO atau direvisi lagi. Dokumen lama menjadi DIREVISI — terkunci, jejak harga lama tetap utuh.'
-      });
-      setRevisiTarget(null);
-      fetchData();
-      // === Update #086 — buka form dokumen revisi baru (berstatus SELESAI /
-      // FINAL — form tampil baca-saja; perubahan isi lewat revisi berikutnya).
+  // === Update #032 — REVISI PENAWARAN: dokumen baru nomor sama (Rev. N).
+  // === Update #087 — ALUR BARU "SIMPAN DULU BARU TERBIT": tombol Revisi
+  // TIDAK lagi memanggil API — ia membuka FORM REVISI ter-prefill dari
+  // dokumen asal (semua field aktif & bisa diubah: checkbox PPN/PPh23
+  // terisi sesuai dokumen asal dan BISA DI-KLIK, nama item/harga/diskon/
+  // biaya editable, tombol Simpan berfungsi). Dokumen revisi BARU +
+  // penguncian dokumen asal (→ DIREVISI) hanya terjadi saat user klik
+  // SIMPAN di form revisi; batal/menutup form = tidak ada yang berubah
+  // (tidak ada dokumen yang "sudah jadi duluan" sebelum disimpan). ===
+  const handleRevisi = useCallback(
+    (d: PenawaranResponse) => {
+      // Label revisi yang AKAN TERBIT: revisi_ke baru = revisiKe asal + 1;
+      // label tampilan = revisiKe baru − 1 = revisiKe asal (Update #087:
+      // revisi pertama dari dokumen asal (revisiKe 1) tampil "Rev. 1").
+      const nextRev = Math.max(1, d.revisiKe || 1);
       openFormTab({
-        title: `Edit ${baru.noPenawaran} Rev. ${baru.revisiKe}`,
+        title: `Revisi ${d.noPenawaran} → Rev. ${nextRev}`,
         module: 'sales',
         subPage: 'penawaran',
-        formKey: 'penawaran-edit',
-        formProps: { id: baru.id, noPenawaran: baru.noPenawaran, status: baru.status, grandTotal: Number(baru.grandTotal) }
+        formKey: 'penawaran-revisi',
+        formProps: { revisiDariId: d.id, noPenawaran: d.noPenawaran, revisiKe: d.revisiKe || 1 }
       });
-    } catch (e) {
-      toast.error(e instanceof ApiError ? e.detail : 'Gagal membuat revisi penawaran');
-    } finally {
-      setRevisiSubmitting(false);
-    }
-  }, [revisiTarget, fetchData, openFormTab]);
+      toast.info(`Form revisi terbuka: ${d.noPenawaran} → Rev. ${nextRev}`, {
+        description: 'Ubah isian lalu klik Simpan Revisi — dokumen revisi baru hanya terbit saat disimpan (dokumen asal terkunci/Direvisi saat itu juga). Menutup form tanpa menyimpan = tidak ada yang berubah.'
+      });
+    },
+    [openFormTab]
+  );
 
   return (
     <div className="space-y-6">
@@ -821,10 +816,12 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
                         <TableCell className="font-mono text-xs font-medium">
                           <span className="inline-flex flex-wrap items-center gap-1.5">
                             {d.noPenawaran}
-                            {/* Update #032 — badge revisi + pemakaian SO (repeat order) */}
+                            {/* Update #032 — badge revisi + pemakaian SO (repeat order).
+                                === Update #087 — label "Rev. N" = revisiKe − 1
+                                (revisi pertama tampil "Rev. 1"). === */}
                             {d.revisiKe > 1 && (
                               <Badge variant="outline" className="border-sky-300 bg-sky-50 px-1.5 py-0 text-[10px] font-semibold text-sky-700">
-                                Rev. {d.revisiKe}
+                                Rev. {d.revisiKe - 1}
                               </Badge>
                             )}
                             {d.digunakanCount > 0 && (
@@ -890,9 +887,12 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
                             {/* === Update #032 — REVISI: penawaran SELESAI digantikan
                                 dokumen baru (nomor sama + Rev. berikutnya).
                                 === Update #086 — hasil revisi LANGSUNG SELESAI
-                                (FINAL, mirror penawaran baru) — bukan DRAFT. === */}
+                                (FINAL, mirror penawaran baru) — bukan DRAFT.
+                                === Update #087 — tombol membuka FORM REVISI
+                                ter-prefill (dokumen revisi baru hanya terbit
+                                saat form disimpan — tidak ada API call di sini). === */}
                             {d.status === 'SELESAI' && (
-                              <Button variant="outline" size="sm" className="h-7 px-2 text-xs text-sky-700 hover:text-sky-800" onClick={() => setRevisiTarget(d)} title="Buat dokumen revisi (nomor sama + Rev. berikutnya)">
+                              <Button variant="outline" size="sm" className="h-7 px-2 text-xs text-sky-700 hover:text-sky-800" onClick={() => handleRevisi(d)} title="Buka form revisi (nomor sama + Rev. berikutnya — dokumen revisi baru terbit saat disimpan)">
                                 <History className="mr-1 h-3.5 w-3.5" /> Revisi
                               </Button>
                             )}
@@ -936,57 +936,34 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
           membuka form SO terisi (termin diatur di form sebelum simpan),
           bukan lagi membuat SO langsung lewat API. */}
 
-      {/* ══════════════════════════════════════════════════════════════════
-          === Update #032 — Konfirmasi REVISI PENAWARAN ===
-          === Update #086 — dokumen baru: nomor SAMA + Rev. berikutnya,
-          status LANGSUNG SELESAI (FINAL — mirror penawaran baru; siap
-          dibuatkan SO / direvisi lagi); dokumen asal → DIREVISI (terkunci
-          — jejak harga lama utuh untuk audit). SO-SO lama yang dibuat
-          dari asal TIDAK berubah.
-          ══════════════════════════════════════════════════════════════════ */}
-      <AlertDialog
-        open={!!revisiTarget}
-        onOpenChange={(o) => {
-          if (!o) setRevisiTarget(null);
-        }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Buat Revisi Penawaran?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Penawaran{' '}
-              <span className="font-mono font-semibold text-foreground">
-                {revisiTarget?.noPenawaran}
-                {revisiTarget && revisiTarget.revisiKe > 1 ? ` (Rev. ${revisiTarget.revisiKe})` : ''}
-              </span>{' '}
-              akan dibuatkan dokumen revisi: nomor quotation <strong>TETAP SAMA</strong> dengan penanda <strong>Rev. {(revisiTarget?.revisiKe || 1) + 1}</strong>, seluruh item & harga disalin utuh, status <strong>Selesai (FINAL)</strong> — langsung bisa dibuatkan SO atau direvisi lagi; perubahan isi berikutnya lewat revisi baru (Update #086). Dokumen asal berubah menjadi <strong>Direvisi</strong> — terkunci dan tidak bisa dipakai membuat SO; jejak harga lama tetap utuh untuk audit. SO-SO yang sudah dibuat dari dokumen asal TIDAK ikut berubah.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={revisiSubmitting}>Batal</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={(e) => {
-                e.preventDefault(); // jangan tutup otomatis — handler menutup setelah sukses
-                void handleRevisi();
-              }}
-              disabled={revisiSubmitting}>
-              {revisiSubmitting && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-              Ya, Buat Revisi
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* === Update #087 — dialog konfirmasi revisi DIHAPUS: tombol Revisi
+          kini langsung membuka FORM REVISI ter-prefill (alur "simpan dulu
+          baru terbit" — dokumen revisi hanya tercipta saat user klik
+          Simpan di form revisi; batal/menutup form = tidak ada perubahan,
+          dokumen asal tetap utuh). === */}
     </div>
   );
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// FORM: Penawaran Create / Edit (shared)
+// FORM: Penawaran Create / Edit / REVISI (shared)
+// === Update #087 — mode REVISI: form ter-prefill dari dokumen asal
+// (revisiDariId); SEMUA field aktif & bisa diubah (checkbox PPN/PPh23
+// terisi sesuai dokumen asal dan bisa di-klik, item/harga/diskon/biaya
+// editable); dokumen revisi baru hanya terbit saat Simpan (POST revisi
+// dengan payload). Pelanggan & No Quotation tetap terkunci. ===
 // ═════════════════════════════════════════════════════════════════════════════
 
-export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?: string; subPage?: string }) {
+export function PenawaranCreateForm({ editId, revisiDariId, subPage = 'penawaran' }: { editId?: string; revisiDariId?: string; subPage?: string }) {
   const activeTabId = useTabStore((s) => s.activeTabId);
   const closeTab = useTabStore((s) => s.closeTab);
   const refreshListTab = useTabStore((s) => s.refreshListTab);
+
+  // === Update #087 — mode revisi: muat & prefill dokumen ASAL tanpa
+  // membuat apa pun di server; "loadId" dipakai efek muat data bersama
+  // (edit & revisi). ===
+  const isRevisi = !!revisiDariId;
+  const loadId = editId || revisiDariId || undefined;
 
   const [submitting, setSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -1035,9 +1012,9 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
   const defaultRates = useDefaultTaxRates();
   const taxFromDraftRef = useRef(false);
 
-  // Pulihkan draft saat mount (hanya create).
+  // Pulihkan draft saat mount (hanya create — bukan edit/revisi #087).
   useEffect(() => {
-    if (editId) return;
+    if (editId || revisiDariId) return;
     if (restoredRef.current) return;
     restoredRef.current = true;
     const d = draft.draft;
@@ -1067,20 +1044,21 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
   }, []);
 
   // === Update #066 — tarif pajak default dari Referensi → Perpajakan
-  // (mirror form PO): hanya mode create TANPA draft; mode edit memakai
-  // nilai tersimpan dokumen (prefill). ===
+  // (mirror form PO): hanya mode create TANPA draft; mode edit & REVISI
+  // (#087) memakai nilai tersimpan dokumen (prefill — jangan ditimpa
+  // default global). ===
   useEffect(() => {
-    if (editId) return;
+    if (editId || revisiDariId) return;
     if (taxFromDraftRef.current) return;
     if (!defaultRates) return;
     setFPpn(defaultRates.ppn);
     setFPph23(defaultRates.pph23);
-  }, [defaultRates, editId]);
+  }, [defaultRates, editId, revisiDariId]);
 
-  // Simpan draft tiap perubahan isian (debounced).
+  // Simpan draft tiap perubahan isian (debounced) — hanya create.
   const isFirstRenderRef = useRef(true);
   useEffect(() => {
-    if (editId) return;
+    if (editId || revisiDariId) return;
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false;
       return;
@@ -1154,7 +1132,8 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
   const [barangOptions, setBarangOptions] = useState<BarangDropdown[]>([]);
   const [satuanOptions, setSatuanOptions] = useState<SatuanResponse[]>([]);
   const [ddLoading, setDdLoading] = useState(true);
-  const [editLoading, setEditLoading] = useState(!!editId);
+  // === Update #087 — mode revisi ikut memuat dokumen asal (prefill). ===
+  const [editLoading, setEditLoading] = useState(!!loadId);
   const [editNoPenawaran, setEditNoPenawaran] = useState('');
   // Update #032 — revisi dokumen (badge "Rev. N" di header form edit).
   const [editRevisiKe, setEditRevisiKe] = useState(1);
@@ -1201,9 +1180,10 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
 
   // === Update #031 — preview No Quotation (pola "No. Dokumen" form
   // Penerimaan #16): refetch saat pelanggan / bulan / tahun berubah. Hanya
-  // mode create — nomor final ditetapkan backend saat simpan. ===
+  // mode create — nomor final ditetapkan backend saat simpan. (Mode revisi
+  // #087 tidak memakai preview — nomor TETAP sama dengan dokumen asal.) ===
   useEffect(() => {
-    if (editId) return;
+    if (editId || revisiDariId) return;
     if (!fPelangganId || !fBulan || !fTahun) {
       setNomorPreview('');
       return;
@@ -1224,16 +1204,18 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
     return () => {
       cancelled = true;
     };
-  }, [editId, fPelangganId, fBulan, fTahun]);
+  }, [editId, revisiDariId, fPelangganId, fBulan, fTahun]);
 
-  // ── Edit mode: muat & prefill dokumen ──
+  // ── Edit / REVISI mode (#087): muat & prefill dokumen (revisi memuat
+  // dokumen ASAL sebagai prefill — tidak ada data yang tersimpan server
+  // sebelum user klik Simpan). ──
   useEffect(() => {
-    if (!editId) return;
+    if (!loadId) return;
     let cancelled = false;
     async function load() {
       setEditLoading(true);
       try {
-        const p = await api.get<PenawaranResponse>(`/penjualan/penawaran/${editId}`);
+        const p = await api.get<PenawaranResponse>(`/penjualan/penawaran/${loadId}`);
         if (cancelled) return;
         setEditNoPenawaran(p.noPenawaran);
         setEditStatus(p.status);
@@ -1299,7 +1281,7 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
     return () => {
       cancelled = true;
     };
-  }, [editId]);
+  }, [loadId]);
 
   // === Update #086 — subtotal form = Σ (qty × harga − diskon nominal per
   // baris) — neto diskon per baris (mirror rumus backend refresh_totals). ===
@@ -1338,7 +1320,16 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
     return opts;
   }, [satuanOptions, fDetail]);
 
+  // === Update #087 — readOnly HANYA untuk mode edit dokumen final
+  // (editId + status ≠ DRAFT). Mode REVISI selalu BISA DIUBAH (semua field
+  // aktif — checkbox PPN/PPh23 bisa di-klik, item bisa diedit, tombol
+  // Simpan berfungsi); dokumen revisi baru terbit saat Simpan. ===
   const readOnly = !!editId && editStatus !== 'DRAFT';
+
+  // === Update #087 — label revisi yang akan terbit dari form revisi:
+  // revisi_ke baru = revisiKe asal + 1; label tampilan = revisiKe baru − 1
+  // = revisiKe asal (dokumen asal revisiKe 1 → revisi pertama "Rev. 1"). ===
+  const nextRevLabel = Math.max(1, editRevisiKe || 1);
 
   const handleSubmit = useCallback(async () => {
     const errs: Record<string, string> = {};
@@ -1351,7 +1342,7 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
     if (fDetail.some((r) => r.bebas && !r.itemNama.trim() && (parseFloat(r.qty) || 0) > 0)) {
       errs.detail = 'Baris item bebas wajib memiliki nama item';
     }
-    if (!editId && (!fBulan || !fTahun)) errs.bulan = 'Bulan & tahun nomor Quotation wajib diisi';
+    if (!editId && !revisiDariId && (!fBulan || !fTahun)) errs.bulan = 'Bulan & tahun nomor Quotation wajib diisi';
     if (Object.keys(errs).length) {
       setFormErrors(errs);
       return;
@@ -1384,44 +1375,72 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
           return { barangId: r.barangId, katalogId: null, itemNama: null, itemSatuan: null, satuanId: r.satuanId || null, qty, harga, diskon, subTotal: qty * harga - diskon };
         });
       const biaya: TransaksiBiayaCreate[] = fBiayaTambahan.filter((b) => b.nama).map((b) => ({ nama: b.nama, jumlah: parseFloat(b.jumlah) || 0 }));
-      const body: PenawaranCreate = {
-        pelangganId: fPelangganId,
-        tanggal: fTanggal,
-        berlakuHingga: fBerlakuHingga || null,
-        syaratBayarId: fSyaratBayarId || null,
-        alamatPengiriman: fAlamatPengiriman || null,
-        keterangan: fKeterangan || null,
-        // Update #031 — singkatan & nomor urut OTOMATIS dari backend (master
-        // pelanggan); No. PO customer field dihapus dari form penawaran.
-        mataUang: 'IDR',
-        diskonGlobal: parseFloat(fDiskonGlobal) || 0,
-        // === Update #066 — PPN & PPh23 opsional ikut payload (mirror PO):
-        // flag dari checkbox; totalPpn menambah & totalPph23 memotong grand
-        // total (dihitung backend refresh_totals). ===
-        ppn: parseFloat(fPpn) || 0,
-        ppnApplicable: fPpnApplicable,
-        pph23: parseFloat(fPph23) || 0,
-        pph23Applicable: fPph23Applicable,
-        details,
-        biayaTambahan: biaya.length > 0 ? biaya : undefined
-      };
-      if (!editId) {
-        // Update #031 — No Quotation: user hanya input bulan & tahun.
-        body.bulan = parseInt(fBulan, 10);
-        body.tahun = parseInt(fTahun, 10);
-      }
-      if (editId) {
-        await api.put<PenawaranResponse>(`/penjualan/penawaran/${editId}`, body);
-        toast.success('Penawaran berhasil diperbarui');
-      } else {
-        await api.post<PenawaranResponse>('/penjualan/penawaran', body);
-        // === Update #086 — penawaran baru LANGSUNG berstatus SELESAI (FINAL,
-        // bukan DRAFT): bisa langsung dibuatkan SO / direvisi. ===
-        toast.success('Penawaran berhasil dibuat — berstatus Selesai (FINAL)', {
-          description: 'Penawaran final (Update #086): siap dibuatkan SO atau direvisi. Perubahan isi berikutnya lewat tombol Revisi.'
+      // === Update #087 — mode REVISI: kirim payload lengkap ke endpoint
+      // revisi (dokumen revisi baru + penguncian dokumen asal terjadi di
+      // backend SAAT INI — bukan saat form dibuka). Pelanggan & No Quotation
+      // tidak dikirim (terkunci — bagian dari nomor dokumen). ===
+      if (revisiDariId) {
+        const rbody: PenawaranRevisiCreate = {
+          tanggal: fTanggal,
+          berlakuHingga: fBerlakuHingga || null,
+          syaratBayarId: fSyaratBayarId || null,
+          alamatPengiriman: fAlamatPengiriman || null,
+          keterangan: fKeterangan || null,
+          mataUang: 'IDR',
+          diskonGlobal: parseFloat(fDiskonGlobal) || 0,
+          // Kartu pajak form revisi aktif & ter-prefill sesuai dokumen asal
+          // (mirror create) — user bebas mengubah sebelum menyimpan.
+          ppn: parseFloat(fPpn) || 0,
+          ppnApplicable: fPpnApplicable,
+          pph23: parseFloat(fPph23) || 0,
+          pph23Applicable: fPph23Applicable,
+          details,
+          biayaTambahan: biaya.length > 0 ? biaya : undefined
+        };
+        const baru = await api.post<PenawaranResponse>(`/penjualan/penawaran/${revisiDariId}/revisi`, rbody);
+        toast.success(`Revisi tersimpan: ${baru.noPenawaran} Rev. ${(baru.revisiKe || 2) - 1}`, {
+          description: 'Dokumen revisi baru berstatus Selesai (FINAL) — siap dibuatkan SO atau direvisi lagi. Dokumen asal menjadi Direvisi (terkunci); jejak harga lama tetap utuh untuk audit.'
         });
-        // === Update #057 — draft dibuang setelah create sukses. ===
-        draft.clearDraft();
+      } else {
+        const body: PenawaranCreate = {
+          pelangganId: fPelangganId,
+          tanggal: fTanggal,
+          berlakuHingga: fBerlakuHingga || null,
+          syaratBayarId: fSyaratBayarId || null,
+          alamatPengiriman: fAlamatPengiriman || null,
+          keterangan: fKeterangan || null,
+          // Update #031 — singkatan & nomor urut OTOMATIS dari backend (master
+          // pelanggan); No. PO customer field dihapus dari form penawaran.
+          mataUang: 'IDR',
+          diskonGlobal: parseFloat(fDiskonGlobal) || 0,
+          // === Update #066 — PPN & PPh23 opsional ikut payload (mirror PO):
+          // flag dari checkbox; totalPpn menambah & totalPph23 memotong grand
+          // total (dihitung backend refresh_totals). ===
+          ppn: parseFloat(fPpn) || 0,
+          ppnApplicable: fPpnApplicable,
+          pph23: parseFloat(fPph23) || 0,
+          pph23Applicable: fPph23Applicable,
+          details,
+          biayaTambahan: biaya.length > 0 ? biaya : undefined
+        };
+        if (!editId) {
+          // Update #031 — No Quotation: user hanya input bulan & tahun.
+          body.bulan = parseInt(fBulan, 10);
+          body.tahun = parseInt(fTahun, 10);
+        }
+        if (editId) {
+          await api.put<PenawaranResponse>(`/penjualan/penawaran/${editId}`, body);
+          toast.success('Penawaran berhasil diperbarui');
+        } else {
+          await api.post<PenawaranResponse>('/penjualan/penawaran', body);
+          // === Update #086 — penawaran baru LANGSUNG berstatus SELESAI (FINAL,
+          // bukan DRAFT): bisa langsung dibuatkan SO / direvisi. ===
+          toast.success('Penawaran berhasil dibuat — berstatus Selesai (FINAL)', {
+            description: 'Penawaran final (Update #086): siap dibuatkan SO atau direvisi. Perubahan isi berikutnya lewat tombol Revisi.'
+          });
+          // === Update #057 — draft dibuang setelah create sukses. ===
+          draft.clearDraft();
+        }
       }
       refreshListTab('sales', subPage);
       if (activeTabId) closeTab(activeTabId);
@@ -1430,13 +1449,13 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
     } finally {
       setSubmitting(false);
     }
-  }, [editId, fPelangganId, fTanggal, fBerlakuHingga, fSyaratBayarId, fAlamatPengiriman, fKeterangan, fBulan, fTahun, fDiskonGlobal, fPpn, fPpnApplicable, fPph23, fPph23Applicable, fDetail, fBiayaTambahan, subPage, activeTabId, closeTab, refreshListTab]);
+  }, [editId, revisiDariId, fPelangganId, fTanggal, fBerlakuHingga, fSyaratBayarId, fAlamatPengiriman, fKeterangan, fBulan, fTahun, fDiskonGlobal, fPpn, fPpnApplicable, fPph23, fPph23Applicable, fDetail, fBiayaTambahan, subPage, activeTabId, closeTab, refreshListTab, draft]);
 
   const loading = ddLoading || editLoading;
 
   if (loading) {
     return (
-      <FormTabShell title={editId ? 'Edit Penawaran' : 'Buat Penawaran'}>
+      <FormTabShell title={editId ? 'Edit Penawaran' : isRevisi ? 'Revisi Penawaran' : 'Buat Penawaran'}>
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
@@ -1445,30 +1464,37 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
   }
 
   return (
-    <FormTabShell title={editId ? 'Edit Penawaran' : 'Buat Penawaran'}>
+    <FormTabShell title={editId ? 'Edit Penawaran' : isRevisi ? `Revisi Penawaran${editNoPenawaran ? ` — ${editNoPenawaran}` : ''}` : 'Buat Penawaran'}>
       <Card className="max-w-5xl">
         <CardContent className="p-6 space-y-4">
-          <p className="text-sm text-muted-foreground">{editId ? 'Perbarui data penawaran' : 'Isi data penawaran (quotation) baru'}</p>
+          <p className="text-sm text-muted-foreground">{editId ? 'Perbarui data penawaran' : isRevisi ? `Ubah isian lalu klik Simpan Revisi — dokumen revisi baru (Rev. ${nextRevLabel}) terbit saat disimpan; dokumen asal terkunci (Direvisi) saat itu juga. Menutup form tanpa menyimpan = tidak ada yang berubah.` : 'Isi data penawaran (quotation) baru'}</p>
 
-          {editId && (
+          {(editId || revisiDariId) && (
             <div className="flex flex-wrap items-center gap-4 rounded-md border bg-muted/30 px-4 py-3">
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <Info className="h-3.5 w-3.5" />
                 <span>No Quotation:</span>
                 <span className="font-mono font-semibold text-foreground">{editNoPenawaran}</span>
-                {/* Update #032 — badge revisi dokumen */}
-                {editRevisiKe > 1 && (
+                {/* Update #032 — badge revisi dokumen. === Update #087 — label
+                    "Rev. N" = revisiKe − 1; mode revisi menampilkan badge "akan
+                    terbit: Rev. N" (amber) sesuai revisi yang akan tersimpan. === */}
+                {editId && editRevisiKe > 1 && (
                   <Badge variant="outline" className="border-sky-300 bg-sky-50 px-1.5 py-0 text-[10px] font-semibold text-sky-700">
-                    Rev. {editRevisiKe}
+                    Rev. {editRevisiKe - 1}
+                  </Badge>
+                )}
+                {revisiDariId && (
+                  <Badge variant="outline" className="border-amber-300 bg-amber-50 px-1.5 py-0 text-[10px] font-semibold text-amber-700">
+                    Akan terbit: Rev. {nextRevLabel}
                   </Badge>
                 )}
               </div>
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span>Status:</span>
+                <span>Status{revisiDariId ? ' asal' : ''}:</span>
                 <PenawaranStatusBadge status={editStatus} />
               </div>
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <span>Grand Total:</span>
+                <span>Grand Total{revisiDariId ? ' asal' : ''}:</span>
                 <span className="font-mono font-semibold text-foreground">{formatRp(editGrandTotal)}</span>
               </div>
               {/* === Update #066 — rincian pajak tersimpan (hanya bila > 0):
@@ -1492,8 +1518,10 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
           {/* === Update #039 — PEMAKAIAN PENAWARAN (alur DP bertahap: satu
               penawaran → SO DP → SO sisa; sisa = nilai penawaran − Σ SO aktif,
               dihitung backend on-the-fly — SO dibatalkan otomatis mengembalikan
-              sisanya). Kartu tampil di semua status; baris SO = SO aktif saja. === */}
-          {editId && (
+              sisanya). Kartu tampil di semua status; baris SO = SO aktif saja.
+              === Update #087 — tampil juga di mode revisi (informasi pemakaian
+              dokumen asal sebelum direvisi). === */}
+          {(editId || revisiDariId) && (
             <div className="space-y-3 rounded-md border p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-sm font-medium">
@@ -1570,8 +1598,18 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
             </p>
           )}
           {/* Update #031 — revisi penawaran = edit DRAFT (opsi user); pelanggan &
-              No Quotation terkunci setelah dibuat. */}
-          {editId && !readOnly && <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Mode revisi: pelanggan & No Quotation tidak bisa diganti (bagian dari nomor dokumen). Perubahan item/harga/diskon/biaya tetap tersimpan.</p>}
+              No Quotation terkunci setelah dibuat.
+              === Update #087 — mode REVISI (form ter-prefill dokumen asal):
+              semua field AKTIF; dokumen revisi baru hanya terbit saat Simpan. === */}
+          {(editId || revisiDariId) &&
+            !readOnly &&
+            (isRevisi ? (
+              <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                Mode revisi (Update #087): perubahan akan terbit sebagai dokumen BARU — No Quotation sama dengan penanda <strong>Rev. {nextRevLabel}</strong>. Pelanggan & No Quotation tidak bisa diganti; item/harga/diskon/biaya, diskon global, dan kartu pajak PPN/PPh23 bebas diubah. Dokumen asal terkunci (Direvisi) dan tidak bisa dipakai membuat SO <em>setelah revisi ini disimpan</em> — sebelum itu dokumen asal tetap aktif; menutup form tanpa menyimpan tidak mengubah apa pun.
+              </p>
+            ) : (
+              <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">Mode revisi: pelanggan & No Quotation tidak bisa diganti (bagian dari nomor dokumen). Perubahan item/harga/diskon/biaya tetap tersimpan.</p>
+            ))}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -1589,11 +1627,11 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
                     editPelangganNama
                   )}
                   placeholder="Pilih pelanggan..."
-                  disabled={readOnly || !!editId}
+                  disabled={readOnly || !!editId || !!revisiDariId}
                 />
                 {/* Update #007: quick add pelanggan — field & simpan sama seperti master data */}
                 <QuickAddPelangganButton
-                  disabled={readOnly || !!editId}
+                  disabled={readOnly || !!editId || !!revisiDariId}
                   onCreated={(p) => {
                     const drop = toPelangganDropdown(p);
                     setPelangganOptions((prev) => (prev.some((row) => row.id === p.id) ? prev : [...prev, drop]));
@@ -1623,11 +1661,11 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
                   // === Auto-sync Bulan/Tahun No Quotation mengikuti Tanggal ===
                   // (keputusan user, opsi A): saat Tanggal diubah, segmen bulan &
                   // tahun nomor Quotation ikut otomatis — field tetap bisa
-                  // diganti manual setelahnya. Hanya mode create (mode edit
-                  // tidak mengirim bulan/tahun; field-nya terkunci).
+                  // diganti manual setelahnya. Hanya mode create (mode edit /
+                  // revisi #087 tidak mengirim bulan/tahun; field-nya terkunci).
                   // Parse "YYYY-MM-DD" + T00:00:00 (tengah malam LOKAL) supaya
                   // bulan/tahun tidak bergeser zona waktu.
-                  if (!editId && v) {
+                  if (!editId && !revisiDariId && v) {
                     const d = new Date(`${v}T00:00:00`);
                     if (!Number.isNaN(d.getTime())) {
                       setFBulan(String(d.getMonth() + 1));
@@ -1678,7 +1716,7 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label className="text-xs font-medium">Bulan (No Quotation)</Label>
-              <Select value={fBulan} onValueChange={(v) => setFBulan(v)} disabled={!!editId || readOnly}>
+              <Select value={fBulan} onValueChange={(v) => setFBulan(v)} disabled={!!editId || !!revisiDariId || readOnly}>
                 <SelectTrigger className="h-9 text-xs">
                   <SelectValue placeholder="Pilih bulan…" />
                 </SelectTrigger>
@@ -1695,11 +1733,14 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-medium">Tahun (No Quotation)</Label>
-              <Input type="number" className="h-9 text-xs" value={fTahun} min={2000} max={2100} onChange={(e) => setFTahun(e.target.value)} disabled={!!editId || readOnly} />
+              <Input type="number" className="h-9 text-xs" value={fTahun} min={2000} max={2100} onChange={(e) => setFTahun(e.target.value)} disabled={!!editId || !!revisiDariId || readOnly} />
               <p className="text-[11px] text-muted-foreground">Nomor urut reset per tahun, per pelanggan. Otomatis mengikuti Tanggal; boleh diganti manual.</p>
             </div>
           </div>
-          {!editId && (
+          {/* === Update #087 — preview nomor hanya mode create; mode revisi
+              menampilkan NOMOR ASAL (tetap sama — revisi tidak mengubah
+              nomor, hanya menambah penanda "Rev. N"). === */}
+          {!editId && !revisiDariId && (
             <div className="space-y-1.5">
               <Label className="text-xs font-medium">No Quotation</Label>
               <div className="relative">
@@ -1708,6 +1749,18 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
               </div>
               <p className="text-[11px] text-muted-foreground">
                 Format QUOT ASI/003/{fCustomerCode || 'singkatan'}/{ROMAN_BULAN[parseInt(fBulan, 10) - 1] || 'I'}/{fTahun} — nomor urut otomatis per pelanggan (reset tahunan); nomor final terbit saat disimpan.
+              </p>
+            </div>
+          )}
+          {revisiDariId && (
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium">No Quotation (revisi)</Label>
+              <div className="relative">
+                <Input readOnly value={editNoPenawaran || 'Memuat…'} className="font-mono bg-muted/50 pr-9 text-xs" aria-readonly />
+                <History className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                TETAP SAMA pada revisi — dokumen revisi baru memakai nomor ini dengan penanda <strong>Rev. {nextRevLabel}</strong> (Update #087: revisi pertama tampil Rev. 1).
               </p>
             </div>
           )}
@@ -1810,8 +1863,9 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
             <Textarea className="text-xs min-h-[60px]" value={fKeterangan} onChange={(e) => setFKeterangan(e.target.value)} placeholder="Catatan tambahan..." disabled={readOnly} />
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-            {/* === Update #057 — indikator draft otomatis (mode create). === */}
-            {!editId && (
+            {/* === Update #057 — indikator draft otomatis (mode create saja;
+                mode revisi #087 tidak memakai draft). === */}
+            {!editId && !revisiDariId && (
               <div className="mr-auto">
                 <DraftIndicator hasDraft={draft.hasDraft} ageLabel={draft.draftAgeLabel} onDiscard={handleDiscardDraft} formLabel="Penawaran" />
               </div>
@@ -1819,9 +1873,11 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
             <Button variant="outline" size="sm" onClick={() => activeTabId && closeTab(activeTabId)} disabled={submitting}>
               Batal
             </Button>
+            {/* === Update #087 — tombol simpan mode revisi aktif (tidak
+                terkunci): menyimpan = menerbitkan dokumen revisi baru. === */}
             <Button size="sm" onClick={handleSubmit} disabled={submitting || readOnly}>
               {submitting ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <FileText className="mr-1.5 h-4 w-4" />}
-              {submitting ? 'Menyimpan...' : editId ? 'Simpan Perubahan' : 'Simpan'}
+              {submitting ? 'Menyimpan...' : editId ? 'Simpan Perubahan' : revisiDariId ? `Simpan Revisi (Rev. ${nextRevLabel})` : 'Simpan'}
             </Button>
           </div>
         </CardContent>

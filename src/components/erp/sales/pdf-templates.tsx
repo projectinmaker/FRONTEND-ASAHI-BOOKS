@@ -834,8 +834,10 @@ export function PenawaranPDFTemplate({ data }: { data: PenawaranData }) {
           {/* Update #031: label nomor = "No. Quotation" (field Nomor PO dihapus
               dari form penawaran; baris No PO hanya tampil bila ada nilainya).
               Update #032: revisi tampil "— Rev. N" di sebelah nomor (nomor
-              quotation TIDAK berubah antar revisi). */}
-          <InfoCell label="No. Quotation" value={`${data.nomor}${data.revisiKe && data.revisiKe > 1 ? ` — Rev. ${data.revisiKe}` : ''}`} />
+              quotation TIDAK berubah antar revisi).
+              === Update #087 — label "Rev. N" = revisiKe − 1: revisi PERTAMA
+              tampil "Rev. 1"; dokumen asal (revisiKe 1) tanpa label. === */}
+          <InfoCell label="No. Quotation" value={`${data.nomor}${data.revisiKe && data.revisiKe > 1 ? ` — Rev. ${data.revisiKe - 1}` : ''}`} />
           {data.noPo ? <InfoCell label="No PO" value={data.noPo} /> : null}
           <InfoCell label="Berlaku Hingga" value={formatDate(data.berlakuHingga)} />
           <InfoCell label="Syarat Pembayaran" value={data.syaratPembayaran} />

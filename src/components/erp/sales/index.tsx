@@ -4727,6 +4727,12 @@ export default function Sales({ subPage: subPageProp, refreshKey, formMode, form
     if (formMode === 'penawaran-edit' && editId) {
       return <PenawaranCreateForm editId={editId} subPage={subPage} />;
     }
+    // === Update #087 — form REVISI penawaran: ter-prefill dari dokumen asal
+    // (revisiDariId); semua field aktif; dokumen revisi baru terbit saat
+    // Simpan (POST /penawaran/{id}/revisi dengan payload). ===
+    if (formMode === 'penawaran-revisi' && formProps?.revisiDariId) {
+      return <PenawaranCreateForm revisiDariId={formProps.revisiDariId as string} subPage={subPage} />;
+    }
     if (formMode === 'penawaran-cetak' && editId) {
       return <PenawaranCetakTab id={editId} />;
     }

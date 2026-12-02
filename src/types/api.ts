@@ -1154,11 +1154,34 @@ export interface PenawaranCreate {
 
 export type PenawaranUpdate = Partial<PenawaranCreate>;
 
+// === Update #087 — payload "Simpan Revisi" penawaran (alur simpan dulu
+// baru terbit): form revisi ter-prefill dari dokumen asal; dokumen revisi
+// baru + penguncian dokumen asal (DIREVISI) hanya terjadi saat payload ini
+// dikirim (klik Simpan). Pelanggan & No Quotation tidak termasuk payload
+// (terkunci — bagian dari nomor dokumen). ===
+export interface PenawaranRevisiCreate {
+  tanggal?: string;
+  berlakuHingga?: string | null;
+  syaratBayarId?: string | null;
+  alamatPengiriman?: string | null;
+  keterangan?: string | null;
+  mataUang?: string;
+  diskonGlobal?: number;
+  ppn?: number;
+  ppnApplicable?: boolean;
+  pph23?: number;
+  pph23Applicable?: boolean;
+  details?: PenawaranDetailCreate[];
+  biayaTambahan?: TransaksiBiayaCreate[];
+}
+
 export interface PenawaranResponse {
   id: string;
   noPenawaran: string;
-  // === Update #032 — revisi dokumen (1 = asal; 2 = Rev. 2) + jumlah
-  // pemakaian SO (repeat order). ===
+  // === Update #032 — revisi dokumen (DB: 1 = dokumen asal; 2 = revisi
+  // pertama, dst) + jumlah pemakaian SO (repeat order).
+  // === Update #087 — LABEL TAMPILAN "Rev. N" = revisiKe − 1 (revisi
+  // PERTAMA tampil "Rev. 1"; dokumen asal tanpa label). ===
   revisiKe: number;
   digunakanCount: number;
   // === Update #039 — sisa penawaran (repeat order: sisa = grandTotal − Σ

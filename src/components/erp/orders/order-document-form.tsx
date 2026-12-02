@@ -83,13 +83,15 @@ function penawaranDetailToLines(p: PenawaranResponse, penawaranId: string): Orde
 }
 
 // === Update #086 — keterangan otomatis SO multi-penawaran: gabung nomor
-// SELURUH penawaran terpilih ("Dari Penawaran X, Y Rev. 2") + keterangan
-// penawaran PERTAMA (ikut pola lama single-select). ===
+// SELURUH penawaran terpilih ("Dari Penawaran X, Y Rev. 1") + keterangan
+// penawaran PERTAMA (ikut pola lama single-select).
+// === Update #087 — label "Rev. N" = revisiKe − 1 (revisi pertama tampil
+// "Rev. 1"; dokumen asal tanpa label). ===
 function keteranganDariPenawaran(ids: string[], details: Record<string, PenawaranResponse>): string {
   const nos = ids
     .map((id) => details[id])
     .filter(Boolean)
-    .map((p) => `${p.noPenawaran}${p.revisiKe && p.revisiKe > 1 ? ` Rev. ${p.revisiKe}` : ''}`);
+    .map((p) => `${p.noPenawaran}${p.revisiKe && p.revisiKe > 1 ? ` Rev. ${p.revisiKe - 1}` : ''}`);
   if (!nos.length) return '';
   const ket = details[ids[0]]?.keterangan;
   return `Dari Penawaran ${nos.join(', ')}${ket ? ` — ${ket}` : ''}`;
@@ -551,7 +553,8 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
       // konsep internal ("barang master & item bebas apa adanya", "nilai
       // penuh tanpa PPN", "Update #042") yang membingungkan user. ===
       if (!opts?.silent) {
-        const rev = p.revisiKe && p.revisiKe > 1 ? ` Rev. ${p.revisiKe}` : '';
+        // === Update #087 — label "Rev. N" = revisiKe − 1. ===
+        const rev = p.revisiKe && p.revisiKe > 1 ? ` Rev. ${p.revisiKe - 1}` : '';
         const nBaris = (p.details || []).length;
         // === Update #078 — toast kini menyebut eksplisit bahwa baris hasil
         // tarikan BEBAS DIEDIT (lock #045 sudah dihapus). ===
@@ -809,8 +812,10 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
     if (!isSales || !original) return '';
     const so = original as SalesOrderResponse;
     const list = so.penawaranSumberList || [];
-    if (list.length) return list.map((p) => `${p.noPenawaran}${(p.revisiKe ?? 1) > 1 ? ` Rev. ${p.revisiKe}` : ''}`).join(', ');
-    if (so.penawaranNo) return `${so.penawaranNo}${so.penawaranRevisi && so.penawaranRevisi > 1 ? ` · Rev. ${so.penawaranRevisi}` : ''}`;
+    // === Update #087 — label "Rev. N" = revisiKe − 1 (revisi pertama tampil
+    // "Rev. 1"; dokumen asal tanpa label). ===
+    if (list.length) return list.map((p) => `${p.noPenawaran}${(p.revisiKe ?? 1) > 1 ? ` Rev. ${(p.revisiKe ?? 2) - 1}` : ''}`).join(', ');
+    if (so.penawaranNo) return `${so.penawaranNo}${so.penawaranRevisi && so.penawaranRevisi > 1 ? ` · Rev. ${so.penawaranRevisi - 1}` : ''}`;
     return '';
   })();
   const unitOptions = units.map((unit) => ({ id: unit.id, label: unit.nama }));
@@ -1066,9 +1071,10 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                                         <span className="min-w-0 flex-1 space-y-0.5">
                                           <span className="flex items-center gap-1.5">
                                             <span className="font-mono text-xs font-medium">{p.noPenawaran}</span>
+                                            {/* === Update #087 — label "Rev. N" = revisiKe − 1. === */}
                                             {p.revisiKe > 1 && (
                                               <Badge variant="outline" className="h-4 px-1 text-[10px]">
-                                                Rev. {p.revisiKe}
+                                                Rev. {p.revisiKe - 1}
                                               </Badge>
                                             )}
                                             {selected && <Check className="h-3.5 w-3.5 text-emerald-600" />}
@@ -1097,7 +1103,8 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                           <div className="flex flex-wrap gap-1.5">
                             {selectedPenawaranIds.map((id) => {
                               const d = penawaranDetails[id];
-                              const label = d ? `${d.noPenawaran}${d.revisiKe > 1 ? ` Rev. ${d.revisiKe}` : ''}` : 'memuat…';
+                              // === Update #087 — label "Rev. N" = revisiKe − 1. ===
+                              const label = d ? `${d.noPenawaran}${d.revisiKe > 1 ? ` Rev. ${d.revisiKe - 1}` : ''}` : 'memuat…';
                               return (
                                 <Badge key={id} variant="outline" className="max-w-full gap-1 border-amber-300 bg-amber-50 text-amber-800">
                                   <FileText className="h-3 w-3 shrink-0" />
