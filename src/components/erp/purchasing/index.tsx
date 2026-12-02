@@ -2200,8 +2200,16 @@ function InvoiceCreateForm() {
       // === Update #048 — pesan GRNI diterjemahkan ke petunjuk yang jelas
       // (sebelumnya: kalimat teknis "hubungkan ... via purchase_invoice_id"
       // yang membingungkan). ===
+      // === Update #091 — terjemahan toast GRNI kini SPESIFIK: hanya error
+      // "penerimaan belum ada/belum eligible" yang diterjemahkan menjadi
+      // petunjuk penerimaan. Sebelumnya SEMUA error ber-kata "GRNI"
+      // diterjemahkan begitu saja — menyesatkan saat error sebenarnya lain
+      // (kasus #091: "Clearing GRNI belum mendukung diskon global" tampil
+      // sebagai "barang PO ini belum diterima" padahal penerimaan sudah
+      // dibuat; guard diskon tsb kini dihapus di backend). Error GRNI lain
+      // ditampilkan apa adanya supaya user tahu penyebab sebenarnya. ===
       const grniDetail = err instanceof ApiError ? err.detail : '';
-      if (grniDetail.includes('GRNI')) {
+      if (grniDetail.includes('GRNI aktif tetapi tidak ada penerimaan')) {
         toast.error('Belum bisa simpan — barang PO ini belum diterima', {
           description: 'Mode GRNI aktif: buat & selesaikan Penerimaan Barang dari PO ini terlebih dahulu (tombol "Buat Penerimaan dari PO Ini" di panel Penerimaan di atas), lalu simpan invoice lagi — penerimaan otomatis terhubung ke invoice ini.',
           duration: 10000
@@ -2634,8 +2642,11 @@ function InvoiceEditForm({ editId }: { editId: string }) {
     } catch (err) {
       setSaveWarning(err instanceof Error ? err.message : 'Gagal memperbarui invoice');
       // === Update #048 — pesan GRNI diterjemahkan ke petunjuk yang jelas. ===
+      // === Update #091 — trigger dipersempit ke error "penerimaan belum
+      // ada/belum eligible" saja (error GRNI lain tampil apa adanya —
+      // lihat komentar #091 di form buat). ===
       const grniDetail = err instanceof ApiError ? err.detail : '';
-      if (grniDetail.includes('GRNI')) {
+      if (grniDetail.includes('GRNI aktif tetapi tidak ada penerimaan')) {
         toast.error('Belum bisa simpan — barang PO ini belum diterima', {
           description: 'Mode GRNI aktif: buat & selesaikan Penerimaan Barang dari PO ini terlebih dahulu (panel Penerimaan di atas), lalu simpan lagi — penerimaan otomatis terhubung ke invoice ini.',
           duration: 10000
