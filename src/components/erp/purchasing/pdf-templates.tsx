@@ -259,9 +259,12 @@ function POSummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, currency, pp
   const pph23Amt = totalPph23Stored ?? pph23AmtCalc;
   const biayaLain = totalBiayaStored ?? biayaLainCalc;
   const grandTotal = grandTotalStored ?? grandTotalCalc;
-  // === Update #088 — Dasar Pajak (Sub Total − Diskon) untuk baris baru di
-  // bawah; memakai nilai final (tersimpan > hitung ulang). ===
-  const dasarPajak = subTotal - diskonAmt;
+  // === Update #089 — baris "Dasar Pajak" DIHAPUS dari cetakan PO agar paritas
+  // dengan cetakan Penawaran (yang tidak menampilkan baris ini): ringkasan
+  // cetak kini Sub Total → Diskon (bila dipakai) → pajak → Total. Nilai dasar
+  // pajak (Sub Total − Diskon) tetap dipakai di perhitungan PPN/PPh23 — hanya
+  // baris cetaknya yang tidak ditampilkan. (Baris Dasar Pajak di FORM tetap
+  // ada, mengikuti form Penawaran.) ===
 
   return (
     <table style={tableStyle}>
@@ -270,20 +273,15 @@ function POSummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, currency, pp
           <td style={{ ...cellStyle, width: '160px' }}>Sub Total</td>
           <td style={{ ...cellStyle, textAlign: 'right', width: '140px' }}>{money(subTotal, currency)}</td>
         </tr>
-        {/* === Update #088 — urutan ringkasan mengikuti Penawaran:
-            Sub Total → Diskon (muncul bila dipakai) → Dasar Pajak (muncul
-            bila PPN/PPh23 dipakai — salah satu cukup) → pajak → Total.
-            Baris Diskon kini hanya tampil bila nilainya > 0. === */}
+        {/* === Update #088 — urutan ringkasan mengikuti Penawaran;
+            #089 — baris Dasar Pajak dihapus dari CETAKAN PO (cetakan
+            Penawaran tidak menampilkannya): Sub Total → Diskon (muncul bila
+            dipakai) → pajak → Total. Baris Diskon hanya tampil bila
+            nilainya > 0. === */}
         {diskonAmt > 0 && (
           <tr>
             <td style={cellStyle}>Diskon</td>
             <td style={{ ...cellStyle, textAlign: 'right' }}>- {money(diskonAmt, currency)}</td>
-          </tr>
-        )}
-        {(ppnApplicable || pph23Applicable || pph23Amt > 0) && (
-          <tr>
-            <td style={cellStyle}>Dasar Pajak</td>
-            <td style={{ ...cellStyle, textAlign: 'right' }}>{money(dasarPajak, currency)}</td>
           </tr>
         )}
         {ppnApplicable && (
