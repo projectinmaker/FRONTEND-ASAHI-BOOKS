@@ -941,6 +941,12 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
       return sum + barisDpp * ((Number(line.pph23) || 2) / 100);
     }, 0);
   })();
+  // === Update #088 — RINGKASAN PO mengikuti urutan form Penawaran:
+  // Subtotal → − Diskon (muncul bila dipakai) → Dasar Pajak (muncul bila
+  // PPN/PPh23 — tarif dokumen ATAUPUN per baris — dipakai, salah satu
+  // cukup) → rincian pajak/biaya → Grand Total. Flag ini hanya mengatur
+  // baris "Dasar Pajak" pada ringkasan di bawah kartu Pajak. ===
+  const livePajakOn = !isSales && (header.ppnApplicable === 'true' || header.pph23Applicable === 'true' || lines.some((line) => line.pph23Applicable));
   const liveBiaya = costs.reduce((sum, cost) => sum + (Number(cost.jumlah) || 0), 0);
   // Update #042 — SO: grand total = subtotal − diskon + biaya (tanpa PPN);
   // PO: DPP + PPN + biaya − PPh23 (pajak hanya di PO/invoice).
@@ -1594,6 +1600,16 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                     </>
                   )}
                 </div>
+                {/* === Update #088 — Diskon Global dipindah ke ATAS kartu
+                  Pajak agar urutan form PO mengikuti Penawaran:
+                  Diskon → Pajak → Ringkasan (Subtotal − Diskon →
+                  Dasar Pajak → Grand Total). === */}
+                <div className="grid gap-4 md:grid-cols-2">
+                  {/* === Update #086 — diskon global NOMINAL Rp (semula persen): label tanpa %; subtotal sudah neto baris. === */}
+                  {input('diskonGlobal', 'Diskon Global', 'number')}
+                  {/* === Update #042 — input PPN % DIHAPUS dari form SO (pajak
+                    hanya di INVOICE; PO memakai kartu Pajak di bawah). === */}
+                </div>
                 {/* ── Update ASAHI (PPh23/PPN opsional) — khusus PO: pilih pajak
                   saat input. Boleh dua-duanya, salah satu, atau tidak
                   keduanya. PPN off → tidak ada PPN; PPh23 on → potongan
@@ -1636,52 +1652,70 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                         </span>
                       </label>
                     </div>
-                    {/* Preview total mengikuti pilihan pajak (mirip perhitungan server) */}
-                    <div className="rounded-md border bg-muted/20 px-4 py-3 space-y-1">
+                    {/* === Update #088 — preview total yang semula menempel di
+                        kartu Pajak dipindah menjadi RINGKASAN TERPISAH di
+                        bawah kartu (urutan mengikuti form Penawaran). === */}
+                  </div>
+                )}
+                {/* === Update #088 — RINGKASAN TOTAL PO (urutan seperti form
+                  Penawaran; input Diskon Global kini di atas kartu Pajak):
+                  Subtotal → − Diskon (muncul bila diskon dipakai) →
+                  Dasar Pajak (muncul bila PPN atau PPh23 — salah satunya
+                  cukup — dipakai) → rincian pajak/biaya → Grand Total. === */}
+                {!isSales && (
+                  <div className="rounded-md border bg-muted/20 px-4 py-3 space-y-1" aria-label="Ringkasan total pesanan pembelian">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-muted-foreground">Subtotal</span>
+                      <span className="font-mono">{formatOrderMoney(liveSubtotal, header.currency)}</span>
+                    </div>
+                    {liveDiskon > 0 && (
                       <div className="flex justify-between text-xs">
-                        <span className="text-muted-foreground">Dasar Pajak (setelah diskon)</span>
+                        <span className="text-muted-foreground pl-3">- Diskon</span>
+                        <span className="font-mono text-destructive">({formatOrderMoney(liveDiskon, header.currency)})</span>
+                      </div>
+                    )}
+                    {livePajakOn && (
+                      <div className="flex justify-between text-xs border-t pt-1 mt-1">
+                        <span className="font-medium">Dasar Pajak</span>
                         <span className="font-mono font-medium">{formatOrderMoney(liveDpp, header.currency)}</span>
                       </div>
-                      {header.ppnApplicable === 'true' && (
-                        <div className="flex justify-between text-xs">
-                          <span className="pl-3 text-muted-foreground">+ PPN ({header.ppn || 0}%)</span>
-                          <span className="font-mono">{formatOrderMoney(livePpn, header.currency)}</span>
-                        </div>
-                      )}
-                      {header.pph23Applicable === 'true' && (
-                        <div className="flex justify-between text-xs">
-                          <span className="pl-3 text-muted-foreground">- PPh23 ({header.pph23 || 0}%)</span>
-                          <span className="font-mono text-destructive">({formatOrderMoney(livePph23, header.currency)})</span>
-                        </div>
-                      )}
-                      {/* === Update #076 — info PPh23 per item: bila ada baris
+                    )}
+                    {header.ppnApplicable === 'true' && (
+                      <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground pl-3">+ PPN ({header.ppn || 0}%)</span>
+                        <span className="font-mono">{formatOrderMoney(livePpn, header.currency)}</span>
+                      </div>
+                    )}
+                    {/* === Update #088 — baris PPh23 tampil bila tarif dokumen
+                        aktif ATAU ada PPh23 per baris (label tarif hanya bila
+                        tarif dokumen aktif — mirror cetakan PO). === */}
+                    {(header.pph23Applicable === 'true' || livePph23 > 0) && (
+                      <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground pl-3">- PPh23{header.pph23Applicable === 'true' ? ` (${header.pph23 || 0}%)` : ''}</span>
+                        <span className="font-mono text-destructive">({formatOrderMoney(livePph23, header.currency)})</span>
+                      </div>
+                    )}
+                    {/* === Update #076 — info PPh23 per item: bila ada baris
                         ber-flag, tampilkan rincian per-itemnya (baris tanpa
                         flag mengikuti tarif dokumen di atas). === */}
-                      {livePph23PerItem > 0 && (
-                        <div className="flex justify-between text-xs">
-                          <span className="pl-3 text-muted-foreground">&nbsp;&nbsp;· dari baris ber-PPh23</span>
-                          <span className="font-mono text-destructive">({formatOrderMoney(livePph23PerItem, header.currency)})</span>
-                        </div>
-                      )}
-                      {liveBiaya > 0 && (
-                        <div className="flex justify-between text-xs">
-                          <span className="pl-3 text-muted-foreground">+ Biaya Tambahan</span>
-                          <span className="font-mono">{formatOrderMoney(liveBiaya, header.currency)}</span>
-                        </div>
-                      )}
-                      <div className="flex justify-between border-t pt-1 text-sm font-semibold">
-                        <span>Grand Total (perkiraan)</span>
-                        <span className="font-mono">{formatOrderMoney(liveGrandTotal, header.currency)}</span>
+                    {livePph23PerItem > 0 && (
+                      <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground pl-3">&nbsp;&nbsp;· dari baris ber-PPh23</span>
+                        <span className="font-mono text-destructive">({formatOrderMoney(livePph23PerItem, header.currency)})</span>
                       </div>
+                    )}
+                    {liveBiaya > 0 && (
+                      <div className="flex justify-between text-xs">
+                        <span className="text-muted-foreground pl-3">+ Biaya Tambahan</span>
+                        <span className="font-mono">{formatOrderMoney(liveBiaya, header.currency)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-sm font-semibold border-t pt-1 mt-1">
+                      <span>Grand Total (perkiraan)</span>
+                      <span className="font-mono">{formatOrderMoney(liveGrandTotal, header.currency)}</span>
                     </div>
                   </div>
                 )}
-                <div className="grid gap-4 md:grid-cols-2">
-                  {/* === Update #086 — diskon global NOMINAL Rp (semula persen): label tanpa %; subtotal sudah neto baris. === */}
-                  {input('diskonGlobal', 'Diskon Global', 'number')}
-                  {/* === Update #042 — input PPN % DIHAPUS dari form SO (pajak
-                    hanya di INVOICE; PO memakai kartu Pajak di atas). === */}
-                </div>
                 {/* === Update #042 — alur baru (menggantikan petunjuk PPN/DP lama):
                   SO dibuat nilai PENUH tanpa PPN & tanpa DP — grand total =
                   subtotal − diskon + biaya. DP bertahap & pelunasan dilakukan
