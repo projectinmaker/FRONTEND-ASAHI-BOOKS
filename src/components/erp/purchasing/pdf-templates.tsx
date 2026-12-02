@@ -13,7 +13,9 @@ export interface PembelianDetailRow {
   barang: string;
   harga: number;
   qty: number;
-  diskon: number; // percentage
+  // === Update #086 — diskon baris NOMINAL Rp (semula persen): subtotal
+  // baris = harga × qty − diskon. Retur (ReturDetailRow) tidak ber-diskon. ===
+  diskon: number;
   satuan?: string | null; // nama satuan per baris — kolom "Satuan" di semua cetakan (Update #5)
   // === Update #002 — tracking per baris (cetak PO): Ket. SO + Jenis Belanja ===
   so?: string | null; // no. pesanan SO ter-link (null → "-")
@@ -63,6 +65,7 @@ export interface PembelianData {
   detail: PembelianDetailRow[];
   biayaTambahan: BiayaTambahan[];
   keterangan: string;
+  // === Update #086 — diskon global NOMINAL Rp (semula persen). ===
   diskonGlobal: number;
   ppn: number;
   // === Update ASAHI — pilihan PPh23/PPN saat input PO (opsional) ===
@@ -99,6 +102,7 @@ export interface InvoicePembelianData {
   detail: PembelianDetailRow[];
   biayaTambahan: BiayaTambahan[];
   keterangan: string;
+  // === Update #086 — diskon global NOMINAL Rp (semula persen). ===
   diskonGlobal: number;
   ppn: number;
   // === Update #053 — PPh23 & PPN opsional di cetakan Invoice Pembelian +
@@ -178,11 +182,12 @@ function money(value: number, currency?: string | null) {
 
 // ─── Helper: Detail Table PO dengan kolom harga (update ASAHI #3) ────────────
 // Susunan kolom sama dengan Invoice Penjualan: No | Nama Barang | Qty |
-// Satuan | @Harga | Diskon (%) | Total Harga.
+// Satuan | @Harga | Diskon | Total Harga.
 // Update #002: + kolom "Ket. SO" (setelah Total Harga, sesuai catatan user)
 // dan "Jenis" (jenis belanja) — tracking item PO ke SO per baris.
-// Total Harga kini memperhitungkan diskon per baris (qty × harga × (1 − diskon%))
-// agar konsisten dengan form PO dan perhitungan server.
+// === Update #086 — diskon baris NOMINAL Rp: kolom "Diskon" menampilkan
+// nominal (formatNumber, bukan angka persen); Total Harga = harga × qty −
+// diskon (semula × (1 − diskon%)). ===
 
 function PODetailTableWithPrice({ detail, currency }: { detail: PembelianDetailRow[]; currency?: string | null }) {
   return (
@@ -193,8 +198,9 @@ function PODetailTableWithPrice({ detail, currency }: { detail: PembelianDetailR
           <th style={headerCellStyle}>Nama Barang</th>
           <th style={{ ...headerCellStyle, width: '40px' }}>Qty</th>
           <th style={{ ...headerCellStyle, width: '70px' }}>Satuan</th>
-          <th style={{ ...headerCellStyle, width: '85px' }}>@Harga</th>
-          <th style={{ ...headerCellStyle, width: '55px' }}>Diskon (%)</th>
+          <th style={{ ...headerCellStyle, width: '70px' }}>@Harga</th>
+          {/* === Update #086 — diskon nominal Rp (tanpa "(%)"). === */}
+          <th style={{ ...headerCellStyle, width: '70px' }}>Diskon</th>
           <th style={{ ...headerCellStyle, width: '95px' }}>Total Harga</th>
           <th style={{ ...headerCellStyle, width: '130px' }}>Ket. SO</th>
           <th style={{ ...headerCellStyle, width: '80px' }}>Jenis</th>
@@ -202,7 +208,8 @@ function PODetailTableWithPrice({ detail, currency }: { detail: PembelianDetailR
       </thead>
       <tbody>
         {detail.map((row, i) => {
-          const totalHarga = row.qty * row.harga * (1 - (row.diskon || 0) / 100);
+          // === Update #086 — Total Harga = harga × qty − diskon nominal. ===
+          const totalHarga = row.qty * row.harga - (row.diskon || 0);
           return (
             <tr key={row.id}>
               <td style={{ ...cellStyle, textAlign: 'center' }}>{i + 1}</td>
@@ -210,7 +217,8 @@ function PODetailTableWithPrice({ detail, currency }: { detail: PembelianDetailR
               <td style={{ ...cellStyle, textAlign: 'center' }}>{formatNumber(row.qty)}</td>
               <td style={{ ...cellStyle, textAlign: 'center' }}>{row.satuan || '-'}</td>
               <td style={{ ...cellStyle, textAlign: 'right' }}>{money(row.harga, currency)}</td>
-              <td style={{ ...cellStyle, textAlign: 'center' }}>{row.diskon || 0}</td>
+              {/* === Update #086 — diskon nominal Rp (formatNumber). === */}
+              <td style={{ ...cellStyle, textAlign: 'right' }}>{money(row.diskon || 0, currency)}</td>
               <td style={{ ...cellStyle, textAlign: 'right' }}>{money(totalHarga, currency)}</td>
               <td style={{ ...cellStyle, textAlign: 'center' }}>{row.so || '-'}</td>
               <td style={{ ...cellStyle, textAlign: 'center' }}>{row.jenis || '-'}</td>
@@ -228,14 +236,17 @@ function PODetailTableWithPrice({ detail, currency }: { detail: PembelianDetailR
 // tetap menyebut TOTAL (hanya IDR).
 
 function POSummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, currency, ppnApplicable = true, pph23Applicable = false, pph23 = 0, subTotalStored, totalDiskonStored, totalPpnStored, totalPph23Stored, totalBiayaStored, grandTotalStored }: { detail: PembelianDetailRow[]; diskonGlobal: number; ppn: number; biayaTambahan: BiayaTambahan[]; currency?: string | null; ppnApplicable?: boolean; pph23Applicable?: boolean; pph23?: number; subTotalStored?: number; totalDiskonStored?: number; totalPpnStored?: number; totalPph23Stored?: number; totalBiayaStored?: number; grandTotalStored?: number }) {
-  // Update #002: subTotal memperhitungkan diskon per baris — konsisten dengan
-  // kolom "Total Harga" di tabel detail dan perhitungan server.
+  // === Update #086 — diskon NOMINAL Rp (semula persen). Backend menyimpan
+  // sub_total = BRUTO (Σ harga × qty) dan total_diskon = Σ diskon baris +
+  // diskon global; hitung ulang fallback mengikuti semantik itu: subTotalCalc
+  // = Σ qty × harga BRUTO, diskon = totalDiskon tersimpan, tanpa nilai
+  // tersimpan → Σ line diskon + diskonGlobal (nominal). ===
   // === Update #076 — total TERSIMPAN diutamakan (paritas SummaryTable
   // invoice #053): total_pph23 backend kini akurat menghitung PPh23 PER ITEM
   // (Opsi 1 — baris ber-flag memakai tarifnya sendiri); hitung ulang hanya
   // fallback bila nilai tersimpan tidak tersedia. ===
-  const subTotalCalc = detail.reduce((s, r) => s + r.qty * r.harga * (1 - (r.diskon || 0) / 100), 0);
-  const diskonAmtCalc = diskonGlobal ? (subTotalCalc * diskonGlobal) / 100 : 0;
+  const subTotalCalc = detail.reduce((s, r) => s + r.qty * r.harga, 0);
+  const diskonAmtCalc = totalDiskonStored ?? detail.reduce((s, r) => s + (r.diskon || 0), 0) + (diskonGlobal || 0);
   const afterDiskonCalc = subTotalCalc - diskonAmtCalc;
   const ppnAmtCalc = ppnApplicable && ppn ? (afterDiskonCalc * ppn) / 100 : 0;
   const pph23AmtCalc = pph23Applicable && pph23 ? (afterDiskonCalc * pph23) / 100 : 0;
@@ -257,7 +268,8 @@ function POSummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, currency, pp
           <td style={{ ...cellStyle, textAlign: 'right', width: '140px' }}>{money(subTotal, currency)}</td>
         </tr>
         <tr>
-          <td style={cellStyle}>Diskon ({diskonGlobal || 0}%)</td>
+          {/* === Update #086 — diskon NOMINAL Rp (tanpa "(%)", formatNumber). === */}
+          <td style={cellStyle}>Diskon</td>
           <td style={{ ...cellStyle, textAlign: 'right' }}>- {money(diskonAmt, currency)}</td>
         </tr>
         {ppnApplicable && (
@@ -299,8 +311,11 @@ function POSummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, currency, pp
 function SummaryTable({ detail, diskonGlobal, ppn, biayaTambahan, ppnApplicable = true, pph23Applicable = false, pph23 = 0, subTotalStored, totalDiskonStored, totalPpnStored, totalPph23Stored, totalBiayaStored, grandTotalStored }: { detail: PembelianDetailRow[]; diskonGlobal: number; ppn: number; biayaTambahan: BiayaTambahan[]; ppnApplicable?: boolean; pph23Applicable?: boolean; pph23?: number; subTotalStored?: number; totalDiskonStored?: number; totalPpnStored?: number; totalPph23Stored?: number; totalBiayaStored?: number; grandTotalStored?: number }) {
   // Fallback recompute (paritas lama — dipakai hanya bila nilai tersimpan
   // tidak ikut dikirim oleh mapper).
+  // === Update #086 — diskon NOMINAL Rp: subTotalCalc = Σ qty × harga BRUTO
+  // (semantik backend sub_total); diskon fallback = Σ line diskon +
+  // diskonGlobal nominal (bukan subtotal × %). Baris "Diskon" tampil nominal. ===
   const subTotalCalc = detail.reduce((s, r) => s + r.qty * r.harga, 0);
-  const diskonAmtCalc = diskonGlobal ? (subTotalCalc * diskonGlobal) / 100 : 0;
+  const diskonAmtCalc = totalDiskonStored ?? detail.reduce((s, r) => s + (r.diskon || 0), 0) + (diskonGlobal || 0);
   const afterDiskonCalc = subTotalCalc - diskonAmtCalc;
   const ppnAmtCalc = ppnApplicable && ppn ? (afterDiskonCalc * ppn) / 100 : 0;
   const pph23AmtCalc = pph23Applicable && pph23 ? (afterDiskonCalc * pph23) / 100 : 0;
@@ -385,6 +400,11 @@ function ReturSummaryTable({ detail, ppn }: { detail: ReturDetailRow[]; ppn: num
 
 // ─── Helper: Detail Table with price columns (Invoice) ──────────────
 // Update #5: + kolom No urut (40px), label qty → "Qty", + kolom Satuan terpisah.
+// === Update #086 — dipakai CETAKAN INVOICE PEMBELIAN saja (retur print
+// memakai ReturDetailTable tanpa kolom diskon) → diubah langsung ke diskon
+// NOMINAL Rp: header "Diskon" (tanpa "(%)"), nilai formatNumber, dan
+// "Total Harga" = harga × qty − diskon (sekaligus memperbaiki bug lama yang
+// menghitung Total Harga tanpa memperhitungkan diskon). ===
 
 function DetailTableWithPrice({ detail }: { detail: PembelianDetailRow[] }) {
   return (
@@ -396,13 +416,16 @@ function DetailTableWithPrice({ detail }: { detail: PembelianDetailRow[] }) {
           <th style={{ ...headerCellStyle, width: '50px' }}>Qty</th>
           <th style={{ ...headerCellStyle, width: '90px' }}>Satuan</th>
           <th style={{ ...headerCellStyle, width: '100px' }}>@Harga</th>
-          <th style={{ ...headerCellStyle, width: '70px' }}>Diskon (%)</th>
+          {/* === Update #086 — diskon nominal Rp (tanpa "(%)"). === */}
+          <th style={{ ...headerCellStyle, width: '80px' }}>Diskon</th>
           <th style={{ ...headerCellStyle, width: '110px' }}>Total Harga</th>
         </tr>
       </thead>
       <tbody>
         {detail.map((row, i) => {
-          const totalHarga = row.qty * row.harga;
+          // === Update #086 — Total Harga = harga × qty − diskon nominal
+          // (memperbaiki bug lama tanpa diskon). ===
+          const totalHarga = row.qty * row.harga - (row.diskon || 0);
           return (
             <tr key={row.id}>
               <td style={{ ...cellStyle, textAlign: 'center' }}>{i + 1}</td>
@@ -410,7 +433,8 @@ function DetailTableWithPrice({ detail }: { detail: PembelianDetailRow[] }) {
               <td style={{ ...cellStyle, textAlign: 'center' }}>{formatNumber(row.qty)}</td>
               <td style={{ ...cellStyle, textAlign: 'center' }}>{row.satuan || '-'}</td>
               <td style={{ ...cellStyle, textAlign: 'right' }}>{formatNumber(row.harga)}</td>
-              <td style={{ ...cellStyle, textAlign: 'center' }}>{row.diskon || 0}</td>
+              {/* === Update #086 — diskon nominal Rp (formatNumber, rata kanan). === */}
+              <td style={{ ...cellStyle, textAlign: 'right' }}>{formatNumber(row.diskon || 0)}</td>
               <td style={{ ...cellStyle, textAlign: 'right' }}>{formatNumber(totalHarga)}</td>
             </tr>
           );
@@ -518,15 +542,18 @@ export function PembelianPDFTemplate({ data }: { data: PembelianData }) {
   // memotong grand total — konsisten dengan perhitungan backend.
   const ppnOn = data.ppnApplicable ?? true;
   const pph23On = data.pph23Applicable ?? false;
-  // Update #002: subTotal memperhitungkan diskon per baris — konsisten dengan
-  // tabel detail & POSummaryTable (dipakai untuk terbilang).
-  const subTotal = data.detail.reduce((s, r) => s + r.qty * r.harga * (1 - (r.diskon || 0) / 100), 0);
-  const diskonAmt = data.diskonGlobal ? (subTotal * data.diskonGlobal) / 100 : 0;
+  // === Update #086 — diskon NOMINAL Rp (semula persen): subTotal = BRUTO
+  // (Σ harga × qty — semantik backend sub_total); diskon = totalDiskon
+  // tersimpan, fallback Σ line diskon + diskonGlobal nominal. Nilai ini
+  // hanya dipakai untuk TERBILANG — angka tabel memakai POSummaryTable &
+  // total tersimpan; grand total tersimpan diutamakan. ===
+  const subTotal = data.detail.reduce((s, r) => s + r.qty * r.harga, 0);
+  const diskonAmt = data.totalDiskon ?? data.detail.reduce((s, r) => s + (r.diskon || 0), 0) + (data.diskonGlobal || 0);
   const afterDiskon = subTotal - diskonAmt;
   const ppnAmt = ppnOn && data.ppn ? (afterDiskon * data.ppn) / 100 : 0;
   const pph23Amt = pph23On && data.pph23 ? (afterDiskon * data.pph23) / 100 : 0;
   const biayaLain = data.biayaTambahan.reduce((s, b) => s + b.jumlah, 0);
-  const grandTotal = afterDiskon + ppnAmt + biayaLain - pph23Amt;
+  const grandTotal = data.grandTotal ?? afterDiskon + ppnAmt + biayaLain - pph23Amt;
   const isIdr = !data.mataUang || data.mataUang === 'IDR';
 
   return (
@@ -753,10 +780,12 @@ export function InvoicePembelianPDFTemplate({ data }: { data: InvoicePembelianDa
   // === Update #053 — angka ringkasan memakai nilai TERSIMPAN backend
   // (sama persis dengan yang tercatat di invoice); terbilang menyebut
   // grand total NET PPh23. Hitung ulang hanya fallback. ===
+  // === Update #086 — diskon NOMINAL Rp: fallback diskon = totalDiskon
+  // tersimpan, else Σ line diskon + diskonGlobal nominal (bukan subtotal × %). ===
   const ppnOn = data.ppnApplicable ?? true;
   const pph23On = data.pph23Applicable ?? false;
   const subTotalCalc = data.detail.reduce((s, r) => s + r.qty * r.harga, 0);
-  const diskonAmtCalc = data.diskonGlobal ? (subTotalCalc * data.diskonGlobal) / 100 : 0;
+  const diskonAmtCalc = data.totalDiskon ?? data.detail.reduce((s, r) => s + (r.diskon || 0), 0) + (data.diskonGlobal || 0);
   const afterDiskonCalc = subTotalCalc - diskonAmtCalc;
   const ppnAmtCalc = ppnOn && data.ppn ? (afterDiskonCalc * data.ppn) / 100 : 0;
   const pph23AmtCalc = pph23On && data.pph23 ? (afterDiskonCalc * (data.pph23 || 0)) / 100 : 0;

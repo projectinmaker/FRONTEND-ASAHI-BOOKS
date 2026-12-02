@@ -223,7 +223,13 @@ interface ReturPembelianDraftData {
 
 // ─── Detail Table With Price (for PO / Invoice / Retur forms) ──────────────
 
-function DetailTableWithPrice({ rows, setRows, barangOptions, satuanOptions, onBarangCreated, onSatuanCreated }: { rows: FormDetailRow[]; setRows: Dispatch<SetStateAction<FormDetailRow[]>>; barangOptions: BarangDropdown[]; satuanOptions?: SatuanResponse[]; onBarangCreated?: (barang: BarangResponse) => void; onSatuanCreated?: (satuan: SatuanResponse) => void }) {
+// === Update #086 — prop `diskonSemantik` (default 'persen' — perilaku lama
+// untuk RETUR): mode 'nominal' (form Invoice Pembelian) mengubah kolom
+// Diskon menjadi nominal Rp — subtotal baris = qty × harga − diskon (bukan
+// × (1 − d/100)); label kolom tanpa "%"; input tanpa min/max 0–100.
+// Penerimaan memakai DetailTableSimple (tanpa kolom diskon) — tidak tersentuh. ===
+function DetailTableWithPrice({ rows, setRows, barangOptions, satuanOptions, onBarangCreated, onSatuanCreated, diskonSemantik = 'persen' }: { rows: FormDetailRow[]; setRows: Dispatch<SetStateAction<FormDetailRow[]>>; barangOptions: BarangDropdown[]; satuanOptions?: SatuanResponse[]; onBarangCreated?: (barang: BarangResponse) => void; onSatuanCreated?: (satuan: SatuanResponse) => void; diskonSemantik?: 'nominal' | 'persen' }) {
+  const diskonNominal = diskonSemantik === 'nominal';
   const addRow = useCallback(() => setRows((p) => [...p, newDetailRow()]), [setRows]);
   const removeRow = useCallback((id: string) => setRows((p) => p.filter((r) => r.id !== id)), [setRows]);
   // Update #007: terapkan barang ke baris — dipakai manual pick DAN quick-add.
@@ -255,11 +261,13 @@ function DetailTableWithPrice({ rows, setRows, barangOptions, satuanOptions, onB
     [setRows, barangOptions, applyBarang]
   );
 
+  // === Update #086 — subtotal tabel: mode nominal → Σ (qty × harga − diskon);
+  // mode persen (retur) → Σ qty × harga × (1 − d/100) (perilaku lama). ===
   const subtotal = rows.reduce((s, r) => {
     const q = parseFloat(r.qty) || 0;
     const h = parseFloat(r.harga) || 0;
     const d = parseFloat(r.diskon) || 0;
-    return s + q * h * (1 - d / 100);
+    return s + (diskonNominal ? q * h - d : q * h * (1 - d / 100));
   }, 0);
 
   return (
@@ -273,7 +281,7 @@ function DetailTableWithPrice({ rows, setRows, barangOptions, satuanOptions, onB
               {satuanOptions && <TableHead className="min-w-[140px]">Satuan</TableHead>}
               <TableHead className="w-[120px] text-right">Harga Satuan</TableHead>
               <TableHead className="w-[80px] text-right">Qty</TableHead>
-              <TableHead className="w-[90px] text-right">Diskon %</TableHead>
+              <TableHead className="w-[90px] text-right">{diskonNominal ? 'Diskon' : 'Diskon %'}</TableHead>
               <TableHead className="w-[140px] text-right">Subtotal</TableHead>
               <TableHead className="w-[40px]" />
             </TableRow>
@@ -283,7 +291,8 @@ function DetailTableWithPrice({ rows, setRows, barangOptions, satuanOptions, onB
               const q = parseFloat(row.qty) || 0;
               const h = parseFloat(row.harga) || 0;
               const d = parseFloat(row.diskon) || 0;
-              const rowSub = q * h * (1 - d / 100);
+              // === Update #086 — rowSub nominal = qty × harga − diskon. ===
+              const rowSub = diskonNominal ? q * h - d : q * h * (1 - d / 100);
               return (
                 <TableRow key={row.id}>
                   <TableCell className="font-mono text-xs">{row.kodeBarang || '-'}</TableCell>
@@ -332,7 +341,8 @@ function DetailTableWithPrice({ rows, setRows, barangOptions, satuanOptions, onB
                     <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={1} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} />
                   </TableCell>
                   <TableCell>
-                    <Input type="number" className="h-8 text-right text-xs" value={row.diskon} min={0} max={100} onChange={(e) => updateRow(row.id, 'diskon', e.target.value)} />
+                    {/* === Update #086 — mode nominal: tanpa min/max 0–100 (nilai Rp). === */}
+                    <Input type="number" className="h-8 text-right text-xs" value={row.diskon} min={diskonNominal ? undefined : 0} max={diskonNominal ? undefined : 100} onChange={(e) => updateRow(row.id, 'diskon', e.target.value)} />
                   </TableCell>
                   <TableCell className="text-right font-mono text-xs font-medium">{formatRp(rowSub)}</TableCell>
                   <TableCell>
@@ -364,8 +374,11 @@ function DetailTableWithPrice({ rows, setRows, barangOptions, satuanOptions, onB
 
 // ─── Totals Breakdown (PPN baris terpisah) ──────────────────────────────────
 
-function TotalsBreakdown({ subtotal, diskonGlobalPct, ppnPct, totalBiayaTambahan, pph23Pct = 0 }: { subtotal: number; diskonGlobalPct: number; ppnPct: number; totalBiayaTambahan: number; pph23Pct?: number }) {
-  const totalDiskon = subtotal * (diskonGlobalPct / 100);
+function TotalsBreakdown({ subtotal, diskonGlobal, ppnPct, totalBiayaTambahan, pph23Pct = 0 }: { subtotal: number; diskonGlobal: number; ppnPct: number; totalBiayaTambahan: number; pph23Pct?: number }) {
+  // === Update #086 — diskon global NOMINAL Rp: dipakai apa adanya (semula
+  // subtotal × %). subtotal input = Σ rowSub NETO baris (sudah − diskon
+  // baris nominal). Satu-satunya konsumen: form Invoice Pembelian. ===
+  const totalDiskon = diskonGlobal;
   const dasarPajak = subtotal - totalDiskon;
   const ppnAmount = dasarPajak * (ppnPct / 100);
   // AUD-09 (update #04): PPh 23 atas dasar pajak (potongan supplier sejak invoice)
@@ -378,9 +391,9 @@ function TotalsBreakdown({ subtotal, diskonGlobalPct, ppnPct, totalBiayaTambahan
         <span className="text-muted-foreground">Subtotal</span>
         <span className="font-mono">{formatRp(subtotal)}</span>
       </div>
-      {diskonGlobalPct > 0 && (
+      {diskonGlobal > 0 && (
         <div className="flex justify-between text-xs">
-          <span className="text-muted-foreground pl-3">- Diskon ({diskonGlobalPct}%)</span>
+          <span className="text-muted-foreground pl-3">- Diskon</span>
           <span className="font-mono text-destructive">({formatRp(totalDiskon)})</span>
         </div>
       )}
@@ -2044,13 +2057,15 @@ function InvoiceCreateForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabId]);
 
+  // === Update #086 — subtotal form PI: Σ (qty × harga − diskon nominal)
+  // — diskon baris kini nominal Rp (semula persen). ===
   const formSubtotal = useMemo(
     () =>
       fDetail.reduce((s, r) => {
         const q = parseFloat(r.qty) || 0;
         const h = parseFloat(r.harga) || 0;
         const d = parseFloat(r.diskon) || 0;
-        return s + q * h * (1 - d / 100);
+        return s + q * h - d;
       }, 0),
     [fDetail]
   );
@@ -2103,7 +2118,9 @@ function InvoiceCreateForm() {
             harga,
             qty,
             diskon: diskon || null,
-            subTotal: qty * harga * (1 - diskon / 100),
+            // === Update #086 — subTotal nominal Rp: harga × qty − diskon
+            // (semula × (1 − d/100)); backend menghitung ulang saat simpan. ===
+            subTotal: qty * harga - diskon,
             purchaseOrderDetailId: r.purchaseOrderDetailId || null
           };
         });
@@ -2369,6 +2386,9 @@ function InvoiceCreateForm() {
                   if (satuan) setSatuanOptions((prev) => (prev.some((row) => row.id === satuan.id) ? prev : [...prev, satuan]));
                 }}
                 onSatuanCreated={(s) => setSatuanOptions((prev) => (prev.some((row) => row.id === s.id) ? prev : [...prev, s]))}
+                // === Update #086 — diskon baris NOMINAL Rp (PI; retur tetap
+                // 'persen' via default prop). ===
+                diskonSemantik="nominal"
               />
               {formErrors.detail && <p className="text-xs text-destructive mt-1">{formErrors.detail}</p>}
             </div>
@@ -2380,8 +2400,10 @@ function InvoiceCreateForm() {
             <Separator />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium">Diskon Global %</Label>
-                <Input type="number" className="h-9 text-xs" value={fDiskonGlobal} min={0} max={100} onChange={(e) => setFDiskonGlobal(e.target.value)} />
+                {/* === Update #086 — diskon global NOMINAL Rp: label tanpa "%",
+                    input tanpa min/max 0–100 (bukan persen lagi). === */}
+                <Label className="text-xs font-medium">Diskon Global</Label>
+                <Input type="number" step="any" className="h-9 text-xs" value={fDiskonGlobal} onChange={(e) => setFDiskonGlobal(e.target.value)} />
               </div>
             </div>
             {/* === Update #052 — kartu Pajak terpadu (mirror form PO & Invoice
@@ -2425,7 +2447,7 @@ function InvoiceCreateForm() {
                 </label>
               </div>
             </div>
-            <TotalsBreakdown subtotal={formSubtotal} diskonGlobalPct={parseFloat(fDiskonGlobal) || 0} ppnPct={fPpnApplicable ? parseFloat(fPpn) || 0 : 0} totalBiayaTambahan={formTotalBiaya} pph23Pct={fPph23Applicable ? parseFloat(fPph23) || 0 : 0} />
+            <TotalsBreakdown subtotal={formSubtotal} diskonGlobal={parseFloat(fDiskonGlobal) || 0} ppnPct={fPpnApplicable ? parseFloat(fPpn) || 0 : 0} totalBiayaTambahan={formTotalBiaya} pph23Pct={fPph23Applicable ? parseFloat(fPph23) || 0 : 0} />
             <div className="space-y-1.5">
               <Label className="text-xs font-medium">Keterangan</Label>
               <Textarea className="text-xs min-h-[60px]" value={fKeterangan} onChange={(e) => setFKeterangan(e.target.value)} placeholder="Catatan tambahan..." />
@@ -2733,8 +2755,10 @@ function InvoiceEditForm({ editId }: { editId: string }) {
             <Separator />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium">Diskon Global %</Label>
-                <Input type="number" className="h-9 text-xs" value={editDiskonGlobal} min={0} max={100} onChange={(e) => setEditDiskonGlobal(e.target.value)} />
+                {/* === Update #086 — diskon global NOMINAL Rp: label tanpa "%",
+                    input tanpa min/max 0–100 (bukan persen lagi). === */}
+                <Label className="text-xs font-medium">Diskon Global</Label>
+                <Input type="number" step="any" className="h-9 text-xs" value={editDiskonGlobal} onChange={(e) => setEditDiskonGlobal(e.target.value)} />
               </div>
             </div>
             {/* === Update #052 — kartu Pajak terpadu pada form edit (paritas

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { FileText, Loader2, Package, Plus, Trash2, Type, Unlink, Upload, FileSpreadsheet, FileDown } from 'lucide-react';
+import { FileText, Loader2, Package, Plus, Trash2, Type, Unlink, Upload, FileSpreadsheet, FileDown, Check, ChevronsUpDown, X } from 'lucide-react';
 import { api, ApiError, PaginatedResponse } from '@/lib/api';
 // === Update #076 — import/export detail barang PO (form) via Excel. ===
 import { downloadExcelFile, uploadExcelFileJson, postExcelDownload } from '@/lib/excel';
@@ -22,6 +22,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { SearchableDropdown, type SearchableDropdownOption } from '@/components/ui/searchable-dropdown';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+// === Update #086 — Popover pemilih MULTI-PENAWARAN di form SO. ===
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import type { BarangDropdown, SatuanResponse, SyaratBayarResponse, SalesOrderResponse, PurchaseOrderResponse, MataUangResponse, AlamatPengirimanResponse, PelangganDropdown, SupplierDropdown, PenawaranResponse, PenawaranUntukSoItem, SoTerminResponse } from '@/types/api';
 // Update #4 — auto-fill field berkaitan master data saat pelanggan/supplier dipilih
@@ -37,11 +39,67 @@ function includeCurrent(options: SearchableDropdownOption[], id?: string | null,
   return id && !options.some((option) => option.id === id) ? [...options, { id, label: label || id }] : options;
 }
 
+// === Update #086 — baris biaya tambahan form SO/PO: `penawaranId` internal
+// menandai biaya hasil tarikan penawaran supaya ikut terhapus saat penawaran
+// bersangkutan di-lepas dari pilihan multi-select (field TIDAK dikirim ke
+// backend — payload biaya dibangun eksplisit: {nama, jumlah}). ===
+interface OrderCostLine {
+  key: string;
+  nama: string;
+  jumlah: string;
+  penawaranId?: string;
+}
+
+// === Update #086 — map baris detail penawaran → baris form SO. Tiap baris
+// diberi tanda internal _penawaranId (asal baris) supaya melepas penawaran
+// bisa menghapus PERSIS baris miliknya (field internal — tidak ikut payload;
+// lihat serializeOrderLines yang membangun baris field demi field). ===
+function penawaranDetailToLines(p: PenawaranResponse, penawaranId: string): OrderLine[] {
+  return (p.details || []).map((d) => {
+    const bebas = !d.barangId && !!(d.itemNama || '').trim();
+    return {
+      key: crypto.randomUUID(),
+      barangId: bebas ? '' : d.barangId || '',
+      satuanId: bebas ? '' : d.satuanId || '',
+      harga: String(Number(d.harga) || 0),
+      qty: String(d.qty ?? 1),
+      // Update #086 — diskon baris nominal Rp (tersalin apa adanya dari
+      // penawaran; penawaran juga sudah nominal sejak #086).
+      diskon: String(d.diskon ?? 0),
+      salesOrderId: '',
+      jenisPembelian: '',
+      // Update #037 — default kosong (baris dari penawaran tidak punya link ROP).
+      ropItemId: '',
+      bebas,
+      itemNama: bebas ? d.itemNama || '' : '',
+      itemSatuan: bebas ? d.itemSatuan || '' : '',
+      _penawaranId: penawaranId,
+      // === Update #076 — PPh23 per item: penawaran tidak menyimpan PPh23
+      // per baris → default non-aktif (tarif default 2%). ===
+      pph23Applicable: false,
+      pph23: '2'
+    };
+  });
+}
+
+// === Update #086 — keterangan otomatis SO multi-penawaran: gabung nomor
+// SELURUH penawaran terpilih ("Dari Penawaran X, Y Rev. 2") + keterangan
+// penawaran PERTAMA (ikut pola lama single-select). ===
+function keteranganDariPenawaran(ids: string[], details: Record<string, PenawaranResponse>): string {
+  const nos = ids
+    .map((id) => details[id])
+    .filter(Boolean)
+    .map((p) => `${p.noPenawaran}${p.revisiKe && p.revisiKe > 1 ? ` Rev. ${p.revisiKe}` : ''}`);
+  if (!nos.length) return '';
+  const ket = details[ids[0]]?.keterangan;
+  return `Dari Penawaran ${nos.join(', ')}${ket ? ` — ${ket}` : ''}`;
+}
+
 /** Bentuk data draft otomatis (localStorage) untuk mode create. */
 interface OrderDraftData {
   header: OrderHeader;
   lines: OrderLine[];
-  costs: { key: string; nama: string; jumlah: string }[];
+  costs: OrderCostLine[];
 }
 
 export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', initialPenawaranId }: { kind: OrderKind; editId?: string; subPage?: string; initialPenawaranId?: string }) {
@@ -64,7 +122,7 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
     // Update #042 — guard original/editId sengaja tidak masuk deps (stabil per
     // mount, mirror pola sebelumnya); tarif default hanya untuk mode PO.
   }, [defaultRates, isSales]);
-  const [costs, setCosts] = useState<{ key: string; nama: string; jumlah: string }[]>([]);
+  const [costs, setCosts] = useState<OrderCostLine[]>([]);
   const [original, setOriginal] = useState<OrderResponse | null>(null);
   const savedId = useRef(editId);
   const [parties, setParties] = useState<SearchableDropdownOption[]>([]);
@@ -92,15 +150,24 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   // === Update #032 — "Pilih Penawaran" di form SO (create-only): daftar
   // penawaran yang BELUM DIPAKAI SO aktif. === Update #077 — backend kini
   // hanya mengembalikan penawaran tanpa SO aktif (non-DIBATALKAN) — yang
-  // sudah terpakai tidak muncul lagi di dropdown (repeat order tetap bisa
+  // sudah terpakai tidak muncul lagi di daftar (repeat order tetap bisa
   // lewat tombol "Buat SO" di daftar penawaran). Saat dipilih → pelanggan
   // terisi & terkunci + seluruh item (barang master & item bebas) + harga
   // ditarik otomatis dari penawaran. ===
+  // === Update #086 — MULTI-PENAWARAN: SO bisa dibuat dari BEBERAPA
+  // penawaran sekaligus (merge 2 penawaran → 1 SO). selectedPenawaranIds =
+  // daftar ID terpilih (urutan pilih; elemen PERTAMA = sumber PRIMER yang
+  // tetap dikirim sebagai `penawaranId` supaya flow lama jalan).
+  // penawaranDetails = cache detail per penawaran (baris/biaya/sisa/header). ===
   const [penawaranOptions, setPenawaranOptions] = useState<PenawaranUntukSoItem[]>([]);
-  const [penawaranId, setPenawaranId] = useState('');
-  const [penawaranDetail, setPenawaranDetail] = useState<PenawaranResponse | null>(null);
+  const [selectedPenawaranIds, setSelectedPenawaranIds] = useState<string[]>([]);
+  const [penawaranDetails, setPenawaranDetails] = useState<Record<string, PenawaranResponse>>({});
   const [penawaranLoading, setPenawaranLoading] = useState(false);
-  const penawaranLocked = !!penawaranId;
+  // UI pemilih multi-penawaran: buka/tutup Popover + teks pencarian.
+  const [penawaranPopoverOpen, setPenawaranPopoverOpen] = useState(false);
+  const [penawaranSearch, setPenawaranSearch] = useState('');
+  const penawaranId = selectedPenawaranIds[0] ?? '';
+  const penawaranLocked = selectedPenawaranIds.length > 0;
   // === Update #045 — LOCK DETAIL hasil tarikan data: saat SO dibuat dari
   // penawaran (penawaranLocked), seluruh baris item + biaya tambahan hasil
   // tarikan DIKUNCI (tidak bisa diedit/dihapus) dan tombol tambah baris
@@ -395,84 +462,120 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   // item BEBAS apa adanya — tanpa menyentuh master data/gudang) + harga,
   // diskon, biaya tambahan, header terisi. Repeat order: penawaran SELESAI
   // tetap bisa dipilih lagi (tiap SO dapat nomor SO sendiri).
+  // === Update #086 — MULTI-PENAWARAN (checkbox): SO bisa dibuat dari
+  // BEBERAPA penawaran sekaligus (merge 2 penawaran → 1 SO). Baris + biaya
+  // tambahan SELURUH penawaran terpilih digabung (append, urutan = urutan
+  // pilih); header (pelanggan, alamat, syarat bayar, customer PO,
+  // singkatan, currency, diskon global nominal) mengikuti penawaran
+  // PERTAMA (sumber primer). Lepas salah satu → hanya baris + biaya milik
+  // penawaran itu yang dihapus (baris ditandai _penawaranId). Payload
+  // create mengirim penawaranId (primer) + penawaranIds (semua sumber).
   // ══════════════════════════════════════════════════════════════════
-  const handlePilihPenawaran = async (id: string, opts?: { silent?: boolean }) => {
-    setPenawaranId(id);
-    setPenawaranDetail(null);
+  const handleTogglePenawaran = async (id: string, checked: boolean, opts?: { silent?: boolean }) => {
     if (!id) return;
+    if (!checked) {
+      // === Update #086 — LEPAS satu penawaran: hapus baris + biaya miliknya
+      // (dicocokkan lewat tanda internal _penawaranId / penawaranId). Bila
+      // SEMUA penawaran dilepas → bersihkan header & baris (perilaku tombol
+      // "Lepas" lama). ===
+      const nextIds = selectedPenawaranIds.filter((x) => x !== id);
+      setSelectedPenawaranIds(nextIds);
+      if (nextIds.length === 0) {
+        setLines([newOrderLine()]);
+        setCosts([]);
+        setPenawaranDetails((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setHeader((prev) => ({ ...prev, pelangganId: '', customerCode: '', customerPoNumber: '', alamatPengiriman: '', syaratBayarId: '', currency: 'IDR', diskonGlobal: '0', keterangan: '' }));
+        toast.info('Semua pilihan penawaran dilepas', { description: 'Data hasil tarikan dibersihkan — pilih penawaran lain atau isi manual.' });
+        return;
+      }
+      setLines((prev) => prev.filter((line) => line._penawaranId !== id));
+      setCosts((prev) => prev.filter((cost) => cost.penawaranId !== id));
+      setHeader((prev) => ({ ...prev, keterangan: keteranganDariPenawaran(nextIds, penawaranDetails) }));
+      return;
+    }
+    if (selectedPenawaranIds.includes(id)) return;
     setPenawaranLoading(true);
     try {
       const p = await api.get<PenawaranResponse>(`/penjualan/penawaran/${id}`);
-      const rev = p.revisiKe && p.revisiKe > 1 ? ` Rev. ${p.revisiKe}` : '';
-      setPenawaranDetail(p);
-      setHeader((prev) => ({
-        ...prev,
-        pelangganId: p.pelangganId || '',
-        customerCode: p.customerCode || prev.customerCode,
-        customerPoNumber: p.customerPoNumber || '',
-        alamatPengiriman: p.alamatPengiriman || prev.alamatPengiriman,
-        syaratBayarId: p.syaratBayarId || prev.syaratBayarId,
-        currency: p.mataUang || prev.currency,
-        diskonGlobal: String(p.diskonGlobal ?? 0) || prev.diskonGlobal,
-        // === Update #042 — ppn penawaran DIHAPUS (order doc tanpa PPN); tidak
-        // ditarik lagi ke header SO. ===
-        keterangan: `Dari Penawaran ${p.noPenawaran}${rev}${p.keterangan ? ` — ${p.keterangan}` : ''}`
-      }));
-      // Baris: barang master → baris biasa; item bebas → mode bebas (nama +
-      // satuan teks; barangId dikirim null — tidak menyentuh master barang).
-      const mapped: OrderLine[] = (p.details || []).map((d) => {
-        const bebas = !d.barangId && !!(d.itemNama || '').trim();
-        return {
-          key: crypto.randomUUID(),
-          barangId: bebas ? '' : d.barangId || '',
-          satuanId: bebas ? '' : d.satuanId || '',
-          harga: String(Number(d.harga) || 0),
-          qty: String(d.qty ?? 1),
-          diskon: String(d.diskon ?? 0),
-          // === Update #042 — kolom DP per baris DIHAPUS: SO selalu nilai
-          // penuh; DP/pelunasan ditagih lewat Invoice (field DP/Pelunasan). ===
-          salesOrderId: '',
-          jenisPembelian: '',
-          // Update #037 — default kosong (baris dari penawaran tidak punya link ROP).
-          ropItemId: '',
-          bebas,
-          itemNama: bebas ? d.itemNama || '' : '',
-          itemSatuan: bebas ? d.itemSatuan || '' : '',
-          // === Update #076 — PPh23 per item: penawaran tidak menyimpan PPh23
-          // per baris → default non-aktif (tarif default 2%). ===
-          pph23Applicable: false,
-          pph23: '2'
-        };
+      // Cache detail + daftar sumber berikutnya (urutan pilih dipertahankan).
+      const mergedDetails = { ...penawaranDetails, [id]: p };
+      const isFirst = selectedPenawaranIds.length === 0;
+      const nextIds = isFirst ? [id] : [...selectedPenawaranIds, id];
+      setPenawaranDetails(mergedDetails);
+      setSelectedPenawaranIds(nextIds);
+      if (isFirst) {
+        // Header mengikuti penawaran PERTAMA (sumber primer) — mirror pola
+        // lama single-select #032.
+        setHeader((prev) => ({
+          ...prev,
+          pelangganId: p.pelangganId || '',
+          customerCode: p.customerCode || prev.customerCode,
+          customerPoNumber: p.customerPoNumber || '',
+          alamatPengiriman: p.alamatPengiriman || prev.alamatPengiriman,
+          syaratBayarId: p.syaratBayarId || prev.syaratBayarId,
+          currency: p.mataUang || prev.currency,
+          // === Update #086 — diskon global NOMINAL Rp dari penawaran
+          // pertama (penawaran pun sudah nominal sejak #086); user tetap
+          // bisa mengubah manual setelahnya. ===
+          diskonGlobal: String(p.diskonGlobal ?? 0) || prev.diskonGlobal,
+          // === Update #042 — ppn penawaran DIHAPUS (order doc tanpa PPN); tidak
+          // ditarik lagi ke header SO. ===
+          keterangan: keteranganDariPenawaran(nextIds, mergedDetails)
+        }));
+      } else {
+        // Penawaran tambahan: hanya keterangan gabungan yang diperbarui.
+        setHeader((prev) => ({ ...prev, keterangan: keteranganDariPenawaran(nextIds, mergedDetails) }));
+      }
+      const mapped = penawaranDetailToLines(p, id);
+      setLines((prev) => {
+        if (isFirst) {
+          // Pilihan pertama → GANTI seluruh baris (perilaku lama single-select).
+          return mapped.length ? mapped : [newOrderLine()];
+        }
+        // Penawaran berikutnya → APPEND (urutan = urutan pilih); baris
+        // placeholder kosong dibuang agar tidak ada baris mati.
+        const base = prev.filter((line) => line.barangId || line.bebas || (line.itemNama || '').trim());
+        return [...base, ...mapped];
       });
-      setLines(mapped.length ? mapped : [newOrderLine()]);
-      setCosts((p.biayaTambahan || []).map((b) => ({ key: crypto.randomUUID(), nama: b.nama || '', jumlah: String(Number(b.jumlah) || 0) })));
+      setCosts((prev) => {
+        const mappedCosts: OrderCostLine[] = (p.biayaTambahan || []).map((b) => ({ key: crypto.randomUUID(), nama: b.nama || '', jumlah: String(Number(b.jumlah) || 0), penawaranId: id }));
+        return isFirst ? mappedCosts : [...prev, ...mappedCosts];
+      });
       // Update #033 — silent: dipakai auto-tarik dari tombol "Buat SO"
       // (penawaran.tsx sudah menampilkan toast sendiri).
       // === Update #047 — toast disederhanakan: versi lama menjelaskan
       // konsep internal ("barang master & item bebas apa adanya", "nilai
       // penuh tanpa PPN", "Update #042") yang membingungkan user. ===
       if (!opts?.silent) {
+        const rev = p.revisiKe && p.revisiKe > 1 ? ` Rev. ${p.revisiKe}` : '';
         const nBaris = (p.details || []).length;
         // === Update #078 — toast kini menyebut eksplisit bahwa baris hasil
         // tarikan BEBAS DIEDIT (lock #045 sudah dihapus). ===
+        // === Update #086 — multi-penawaran: sebutkan gabungan bila >1. ===
         toast.success(`Data penawaran ${p.noPenawaran}${rev} berhasil ditarik`, {
-          description: `${nBaris} baris item terisi otomatis — bebas diedit (qty, harga, diskon, hapus/tambah baris). Periksa kembali isian sebelum menyimpan SO.`
+          description: nextIds.length > 1 ? `${nBaris} baris item ditambahkan — total ${nextIds.length} penawaran digabung ke SO ini. Bebas diedit sebelum menyimpan.` : `${nBaris} baris item terisi otomatis — bebas diedit (qty, harga, diskon, hapus/tambah baris). Periksa kembali isian sebelum menyimpan SO.`
         });
       }
     } catch (e) {
-      setPenawaranId('');
       toast.error(e instanceof ApiError ? e.detail : 'Gagal memuat penawaran');
     } finally {
       setPenawaranLoading(false);
     }
   };
 
-  // Update #032 — lepas pilihan penawaran: pelanggan kembali bisa diganti,
-  // item yang sudah ditarik TETAP di form (bebas diedit/dihapus manual).
+  // Update #032 / #086 — lepas SEMUA pilihan penawaran: header & baris hasil
+  // tarikan dibersihkan (form kembali manual; pelanggan bisa diganti lagi).
   const lepasPenawaran = () => {
-    setPenawaranId('');
-    setPenawaranDetail(null);
-    toast.info('Pilihan penawaran dilepas', { description: 'Data yang sudah ditarik tetap ada di form — bebas diedit.' });
+    setSelectedPenawaranIds([]);
+    setPenawaranDetails({});
+    setLines([newOrderLine()]);
+    setCosts([]);
+    setHeader((prev) => ({ ...prev, pelangganId: '', customerCode: '', customerPoNumber: '', alamatPengiriman: '', syaratBayarId: '', currency: 'IDR', diskonGlobal: '0', keterangan: '' }));
+    toast.info('Pilihan penawaran dilepas', { description: 'Form dikosongkan — pilih penawaran lain atau isi manual.' });
   };
 
   // === Update #033 — AUTO-TARIK penawaran saat form dibuka lewat tombol
@@ -480,12 +583,14 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   // Pelanggan terkunci + seluruh item/biaya terisi otomatis → user langsung
   // mengatur Pembayaran Termin (beberapa kali bayar) sebelum menyimpan.
   // Sekali saja saat mount (sebelum #033 tombol itu membuat SO langsung —
-  // termin tidak pernah sempat diatur, SO jadi "sekali bayar grand total"). ===
+  // termin tidak pernah sempat diatur, SO jadi "sekali bayar grand total").
+  // === Update #086 — lewat handler multi-select (selectedPenawaranIds =
+  // [initialPenawaranId] → sumber primer; flow lama tetap bekerja). ===
   const initialPenawaranPulled = useRef(false);
   useEffect(() => {
     if (!isSales || !isCreate || !initialPenawaranId || initialPenawaranPulled.current) return;
     initialPenawaranPulled.current = true;
-    void handlePilihPenawaran(initialPenawaranId, { silent: true });
+    void handleTogglePenawaran(initialPenawaranId, true, { silent: true });
   }, []);
 
   // Update #032 — toggle mode baris (sales create/edit-DRAFT): master ↔ bebas.
@@ -646,7 +751,12 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
             // Update #040 — payload pembayaranTermin (#031) DIHAPUS: SO baru
             // tidak lagi membawa termin; pembayaran lewat alur Invoice.
             // Update #032 — link penawaran sumber (repeat order; SO manual tanpa link).
-            ...(isSales && penawaranId ? { penawaranId } : {})
+            // === Update #086 — MULTI-PENAWARAN: kirim `penawaranIds` (camelCase
+            // alias `penawaran_ids` backend — BaseSchema to_camel) berisi
+            // SELURUH sumber + `penawaranId` = sumber PRIMER (penawaran
+            // pertama; backend membuat junction per sumber & menaikkan
+            // status seluruh penawaran terpilih). ===
+            ...(isSales && penawaranId ? { penawaranId, penawaranIds: selectedPenawaranIds } : {})
           };
       if (!Object.keys(payload).length) {
         toast.info('Tidak ada perubahan untuk disimpan');
@@ -692,6 +802,17 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   );
   const currentParty = original ? (isSales ? (original as SalesOrderResponse).pelanggan : (original as PurchaseOrderResponse).supplier) : null;
   const currentPartyId = original ? (isSales ? (original as SalesOrderResponse).pelangganId : (original as PurchaseOrderResponse).supplierId) : null;
+  // === Update #086 — label badge sumber penawaran (mode edit/detail SO):
+  // daftar SEMUA sumber dari `penawaranSumberList` (multi-penawaran); fallback
+  // field lama penawaranNo/penawaranRevisi untuk SO sebelum #086. ===
+  const penawaranSumberLabel = (() => {
+    if (!isSales || !original) return '';
+    const so = original as SalesOrderResponse;
+    const list = so.penawaranSumberList || [];
+    if (list.length) return list.map((p) => `${p.noPenawaran}${(p.revisiKe ?? 1) > 1 ? ` Rev. ${p.revisiKe}` : ''}`).join(', ');
+    if (so.penawaranNo) return `${so.penawaranNo}${so.penawaranRevisi && so.penawaranRevisi > 1 ? ` · Rev. ${so.penawaranRevisi}` : ''}`;
+    return '';
+  })();
   const unitOptions = units.map((unit) => ({ id: unit.id, label: unit.nama }));
   const barangOptions = barang.map((item) => ({ id: item.id, label: `${item.kode} — ${item.nama}` }));
   // Preserve labels of historical items/units that no longer appear in active dropdowns.
@@ -732,28 +853,47 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
     return options;
   }, [isSales, soRows, original]);
 
-  // === Update #033 — opsi dropdown penawaran: pastikan penawaran terpilih
-  // (ditarik otomatis dari tombol "Buat SO") tetap tampil labelnya walau
-  // belum ada di daftar (daftar masih dimuat / gagal dimuat). ===
-  const penawaranDropdownOptions = useMemo(() => {
-    const options: SearchableDropdownOption[] = penawaranOptions.map((p) => ({
+  // === Update #033/#086 — daftar item pemilih MULTI-PENAWARAN: gabungan
+  // daftar "untuk-so" + detail cache (penawaran terpilih yang belum ada
+  // di daftar — mis. ditarik otomatis dari tombol "Buat SO" saat daftar
+  // masih dimuat / gagal dimuat — tetap tampil & bisa di-lepas). ===
+  const penawaranListItems = useMemo(() => {
+    const items = penawaranOptions.map((p) => ({
       id: p.id,
-      label: `${p.noPenawaran}${p.revisiKe > 1 ? ` (Rev. ${p.revisiKe})` : ''}`,
+      noPenawaran: p.noPenawaran,
+      revisiKe: p.revisiKe,
+      pelangganId: p.pelangganId,
+      pelangganNama: p.pelangganNama || '',
       // === Update #047 — subtitle disederhanakan (versi lama menampilkan
       // "dipakai N× SO · sisa Rp … · repeat order/draft" yang membingungkan;
       // penawaran yang sudah terpakai tidak ditawarkan lagi oleh backend
       // #077 — jadi info pemakaian tidak diperlukan). ===
-      subtitle: `${p.pelangganNama || '-'} · ${p.jumlahItem} item`
+      jumlahItem: p.jumlahItem,
+      grandTotal: p.grandTotal
     }));
-    if (penawaranDetail && !options.some((option) => option.id === penawaranDetail.id)) {
-      options.unshift({
-        id: penawaranDetail.id,
-        label: `${penawaranDetail.noPenawaran}${penawaranDetail.revisiKe > 1 ? ` (Rev. ${penawaranDetail.revisiKe})` : ''}`,
-        subtitle: penawaranDetail.pelanggan?.nama || '-'
-      });
+    const known = new Set(items.map((p) => p.id));
+    for (const id of selectedPenawaranIds) {
+      const d = penawaranDetails[id];
+      if (d && !known.has(id)) {
+        items.unshift({ id: d.id, noPenawaran: d.noPenawaran, revisiKe: d.revisiKe, pelangganId: d.pelangganId, pelangganNama: d.pelanggan?.nama || '', jumlahItem: (d.details || []).length, grandTotal: d.grandTotal });
+        known.add(id);
+      }
     }
-    return options;
-  }, [penawaranOptions, penawaranDetail]);
+    return items;
+  }, [penawaranOptions, penawaranDetails, selectedPenawaranIds]);
+  // === Update #086 — begitu ≥1 penawaran terpilih, hanya penawaran
+  // pelanggan SAMA dengan pilihan pertama yang bisa dipilih (backend
+  // menolak penawaran pelanggan berbeda); opsi lain di-disable + diberi
+  // keterangan kecil di footer daftar. ===
+  const firstSelectedPelangganId = selectedPenawaranIds.length ? penawaranDetails[selectedPenawaranIds[0]]?.pelangganId || penawaranListItems.find((p) => p.id === selectedPenawaranIds[0])?.pelangganId || '' : '';
+  // Filter pencarian: no. penawaran / nama pelanggan (case-insensitive).
+  const penawaranSearchTerm = penawaranSearch.trim().toLowerCase();
+  const filteredPenawaranItems = penawaranListItems.filter((p) => !penawaranSearchTerm || p.noPenawaran.toLowerCase().includes(penawaranSearchTerm) || (p.pelangganNama || '').toLowerCase().includes(penawaranSearchTerm));
+  // === Update #039/#086 — WARNING melebihi sisa: dibandingkan terhadap
+  // Σ sisa SELURUH penawaran terpilih (NON-BLOKING: repeat order / nambah
+  // scope tetap diperbolehkan). ===
+  const sisaPenawaranTotal = selectedPenawaranIds.reduce((sum, id) => sum + (Number(penawaranDetails[id]?.sisaPenawaran) || 0), 0);
+  const adaDetailTerpilih = selectedPenawaranIds.some((id) => !!penawaranDetails[id]);
 
   // ── Update ASAHI (PPh23/PPN opsional) — preview total PO mengikuti
   // pilihan pajak (rumus sama dengan backend: DPP + PPN + biaya − PPh23). ──
@@ -761,9 +901,12 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
   // dokumen nilai PENUH (grand total = subtotal − diskon + biaya); DP bertahap
   // & pelunasan lewat pembuatan Invoice (bisa berkali-kali) dengan field
   // DP/Pelunasan. Preview pajak di bawah hanya untuk mode PURCHASE (PO). ===
-  const lineTotal = (line: OrderLine) => (Number(line.qty) || 0) * (Number(line.harga) || 0) * (1 - (Number(line.diskon) || 0) / 100);
+  // === Update #086 — diskon baris & global NOMINAL Rp: neto baris =
+  // harga × qty − diskon; diskon global dipakai apa adanya (bukan persen). ===
+  const lineTotal = (line: OrderLine) => (Number(line.qty) || 0) * (Number(line.harga) || 0) - (Number(line.diskon) || 0);
   const liveSubtotal = lines.reduce((sum, line) => sum + lineTotal(line), 0);
-  const liveDiskon = liveSubtotal * ((Number(header.diskonGlobal) || 0) / 100);
+  // === Update #086 — diskon global NOMINAL (semula liveSubtotal × %). ===
+  const liveDiskon = Number(header.diskonGlobal) || 0;
   const liveDpp = liveSubtotal - liveDiskon;
   const livePpn = !isSales && header.ppnApplicable === 'true' ? liveDpp * ((Number(header.ppn) || 0) / 100) : 0;
   // === Update #076 — PPh23 per item (Opsi 1, khusus PO): baris ber-flag
@@ -848,12 +991,13 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                         Fulfillment: <Badge variant="secondary">{(original as SalesOrderResponse).fulfillmentStatus || '-'}</Badge>
                       </span>
                     )}
-                    {/* Update #032 — sumber penawaran (repeat order) */}
-                    {isSales && (original as SalesOrderResponse).penawaranNo && (
+                    {/* Update #032 — sumber penawaran (repeat order).
+                      === Update #086 — daftar SEMUA sumber (multi-penawaran,
+                      penawaranSumberList; fallback field lama penawaranNo). === */}
+                    {isSales && penawaranSumberLabel && (
                       <Badge variant="outline" className="gap-1 border-amber-300 bg-amber-50 text-amber-800">
                         <FileText className="h-3 w-3" />
-                        Dari Penawaran {(original as SalesOrderResponse).penawaranNo}
-                        {(original as SalesOrderResponse).penawaranRevisi && (original as SalesOrderResponse).penawaranRevisi! > 1 ? ` · Rev. ${(original as SalesOrderResponse).penawaranRevisi}` : ''}
+                        Dari Penawaran {penawaranSumberLabel}
                       </Badge>
                     )}
                     <span>Total tersimpan: {formatOrderMoney(original.grandTotal, original.currency)}</span>
@@ -877,7 +1021,14 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                   dipilih lagi — tiap SO dapat nomor sendiri).
                   === Update #078 — baris hasil tarikan kini BEBAS DIEDIT
                   (qty/harga/diskon/satuan/hapus/tambah; lock #045 dihapus);
-                  hanya pelanggan yang tetap mengikuti penawaran. ===
+                  hanya pelanggan yang tetap mengikuti penawaran.
+                  === Update #086 — MULTI-SELECT: Popover berisi daftar
+                  penawaran ber-Checkbox (+ pencarian). Bisa memilih
+                  BEBERAPA penawaran sekaligus — baris & biaya tambahan
+                  seluruhnya digabung (urutan pilih); header mengikuti
+                  penawaran pertama; penawaran lain pelanggan berbeda
+                  di-disable. Penawaran terpilih tampil sebagai chip (X
+                  untuk lepas). Hanya muncul untuk SO (isSales guard). ===
                   ════════════════════════════════════════════════════════ */}
                 {isSales && isCreate && (
                   <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50/40 p-4">
@@ -885,33 +1036,99 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <Label className="flex items-center gap-1.5">
                           <FileText className="h-3.5 w-3.5 text-amber-600" />
-                          Pilih Penawaran <span className="text-[11px] font-normal text-muted-foreground">(opsional)</span>
+                          Pilih Penawaran <span className="text-[11px] font-normal text-muted-foreground">(opsional — bisa beberapa)</span>
                         </Label>
                         <div className="flex items-center gap-1.5">
-                          <SearchableDropdown className="min-w-0 flex-1" value={penawaranId} onValueChange={handlePilihPenawaran} options={penawaranDropdownOptions} allOption={{ id: '', label: 'Tanpa penawaran' }} placeholder={penawaranLoading ? 'Memuat daftar penawaran…' : penawaranDropdownOptions.length ? 'Pilih penawaran untuk menarik item…' : 'Belum ada penawaran yang bisa dipilih'} disabled={disabled || penawaranLoading || penawaranDropdownOptions.length === 0} />
+                          <Popover open={penawaranPopoverOpen} onOpenChange={setPenawaranPopoverOpen}>
+                            <PopoverTrigger asChild>
+                              <Button type="button" variant="outline" className="min-w-0 flex-1 justify-between font-normal" disabled={disabled || penawaranListItems.length === 0} title="Pilih satu atau beberapa penawaran — seluruh itemnya digabung ke SO ini">
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  {penawaranLoading ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" /> : null}
+                                  <span className="truncate text-muted-foreground">{penawaranLoading && selectedPenawaranIds.length === 0 ? 'Memuat daftar penawaran…' : selectedPenawaranIds.length ? `${selectedPenawaranIds.length} penawaran dipilih — klik untuk mengubah` : penawaranListItems.length ? 'Pilih penawaran untuk menarik item…' : 'Belum ada penawaran yang bisa dipilih'}</span>
+                                </span>
+                                <ChevronsUpDown className="ml-2 h-3.5 w-3.5 shrink-0 opacity-60" />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="start" className="w-[440px] p-0">
+                              <div className="border-b p-2">
+                                <Input placeholder="Cari no. penawaran / pelanggan…" value={penawaranSearch} onChange={(event) => setPenawaranSearch(event.target.value)} autoFocus />
+                              </div>
+                              <div className="max-h-64 overflow-y-auto p-1">
+                                {filteredPenawaranItems.length === 0 ? (
+                                  <p className="px-2 py-4 text-center text-xs text-muted-foreground">Tidak ada penawaran yang cocok.</p>
+                                ) : (
+                                  filteredPenawaranItems.map((p) => {
+                                    const selected = selectedPenawaranIds.includes(p.id);
+                                    const bedaPelanggan = !!firstSelectedPelangganId && p.pelangganId !== firstSelectedPelangganId;
+                                    return (
+                                      <label key={p.id} className={`flex items-start gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors ${selected ? 'bg-primary/5' : bedaPelanggan ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-muted/60'}`} title={bedaPelanggan ? 'Penawaran milik pelanggan berbeda — tidak bisa digabung ke SO ini' : `Pilih ${p.noPenawaran} — item & biayanya ditarik ke SO`}>
+                                        <Checkbox className="mt-0.5" checked={selected} disabled={bedaPelanggan || penawaranLoading} onCheckedChange={(checked) => void handleTogglePenawaran(p.id, checked === true)} aria-label={`Pilih penawaran ${p.noPenawaran}`} />
+                                        <span className="min-w-0 flex-1 space-y-0.5">
+                                          <span className="flex items-center gap-1.5">
+                                            <span className="font-mono text-xs font-medium">{p.noPenawaran}</span>
+                                            {p.revisiKe > 1 && (
+                                              <Badge variant="outline" className="h-4 px-1 text-[10px]">
+                                                Rev. {p.revisiKe}
+                                              </Badge>
+                                            )}
+                                            {selected && <Check className="h-3.5 w-3.5 text-emerald-600" />}
+                                          </span>
+                                          <span className="block truncate text-[11px] text-muted-foreground">
+                                            {p.pelangganNama || '-'} · {p.jumlahItem} item · {formatOrderMoney(p.grandTotal)}
+                                          </span>
+                                        </span>
+                                      </label>
+                                    );
+                                  })
+                                )}
+                              </div>
+                              {firstSelectedPelangganId && <p className="border-t px-3 py-2 text-[11px] text-muted-foreground">Hanya penawaran pelanggan sama yang bisa digabung (mengikuti pilihan pertama).</p>}
+                            </PopoverContent>
+                          </Popover>
                           {penawaranLocked && (
-                            <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={lepasPenawaran} title="Lepas pilihan penawaran (data yang sudah ditarik tetap ada)">
+                            <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={lepasPenawaran} title="Lepas semua pilihan penawaran (baris & header hasil tarikan dibersihkan)">
                               <Unlink className="mr-1.5 h-3.5 w-3.5" /> Lepas
                             </Button>
                           )}
                         </div>
+                        {/* === Update #086 — chip penawaran terpilih (X = lepas
+                          penawaran itu saja; baris + biayanya dihapus). === */}
+                        {selectedPenawaranIds.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedPenawaranIds.map((id) => {
+                              const d = penawaranDetails[id];
+                              const label = d ? `${d.noPenawaran}${d.revisiKe > 1 ? ` Rev. ${d.revisiKe}` : ''}` : 'memuat…';
+                              return (
+                                <Badge key={id} variant="outline" className="max-w-full gap-1 border-amber-300 bg-amber-50 text-amber-800">
+                                  <FileText className="h-3 w-3 shrink-0" />
+                                  <span className="truncate font-mono text-[11px]">{label}</span>
+                                  <button type="button" className="ml-0.5 rounded-sm outline-none hover:text-amber-950 focus-visible:ring-1 focus-visible:ring-ring" disabled={disabled || penawaranLoading} onClick={() => void handleTogglePenawaran(id, false)} aria-label={`Lepas penawaran ${label}`} title="Lepas penawaran ini — baris & biayanya dihapus dari tabel">
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </Badge>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
-                    {penawaranDetail && (
+                    {adaDetailTerpilih && (
                       <div className="space-y-1.5">
                         {/* === Update #045 — keterangan "Sumber: …" & "Sisa penawaran: …"
                           DIHAPUS (permintaan user): info panjang tidak perlu
                           ditampilkan; cukup warning bila nilai SO melebihi sisa. === */}
                         {/* Update #039 — WARNING melebihi sisa (NON-BLOKING:
-                          repeat order / nambah scope tetap diperbolehkan). */}
-                        {liveGrandTotal > 0 && Number(penawaranDetail.sisaPenawaran) < liveGrandTotal && (
+                          repeat order / nambah scope tetap diperbolehkan).
+                          === Update #086 — dibandingkan terhadap Σ sisa
+                          SELURUH penawaran terpilih. === */}
+                        {liveGrandTotal > 0 && sisaPenawaranTotal < liveGrandTotal && (
                           <p className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900" role="alert">
-                            Nilai SO ini ({formatOrderMoney(liveGrandTotal, header.currency)}) melebihi sisa penawaran sebesar {formatOrderMoney(liveGrandTotal - Number(penawaranDetail.sisaPenawaran), header.currency)} — tetap bisa disimpan (repeat order / penambahan scope), pastikan disengaja.
+                            Nilai SO ini ({formatOrderMoney(liveGrandTotal, header.currency)}) melebihi sisa penawaran sebesar {formatOrderMoney(liveGrandTotal - sisaPenawaranTotal, header.currency)} — tetap bisa disimpan (repeat order / penambahan scope), pastikan disengaja.
                           </p>
                         )}
                       </div>
                     )}
-                    {!penawaranLocked && <p className="text-[11px] text-muted-foreground">Sarankan alur: Penawaran → (customer setuju) → buat SO dari sini. Penawaran berstatus Selesai tetap muncul — boleh dipakai berulang kali (repeat order).</p>}
+                    {!penawaranLocked && <p className="text-[11px] text-muted-foreground">Sarankan alur: Penawaran → (customer setuju) → buat SO dari sini. Penawaran berstatus Selesai tetap muncul — boleh dipakai berulang kali (repeat order). Boleh memilih beberapa penawaran sekaligus (pelanggan sama) — seluruh itemnya digabung ke satu SO.</p>}
                   </div>
                 )}
                 <div className="grid gap-4 md:grid-cols-2">
@@ -1103,7 +1320,8 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                           <TableHead className="min-w-36">Satuan</TableHead>
                           <TableHead className="min-w-24">Qty</TableHead>
                           <TableHead className="min-w-32">Harga ({header.currency || '-'})</TableHead>
-                          <TableHead className="min-w-24">Diskon %</TableHead>
+                          {/* === Update #086 — diskon baris NOMINAL Rp (semula persen). === */}
+                          <TableHead className="min-w-24">Diskon</TableHead>
                           {/* === Update #076 — kolom PPh23 PER ITEM (khusus PO,
                             Opsi 1): centang + tarif per baris; baris tanpa
                             centang mengikuti tarif dokumen (kartu Pajak). === */}
@@ -1241,8 +1459,8 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                               (baris SO selalu nilai penuh; DP/Pelunasan kini
                               satu field header di Invoice). === */}
                             {isSales && <TableCell className="whitespace-nowrap text-right font-mono text-xs">{formatOrderMoney(lineTotal(line), header.currency)}</TableCell>}
-                            {/* Update #002 (khusus PO): Total Harga read-only = qty × harga × (1 − diskon%), lalu relasi SO + jenis belanja per baris. */}
-                            {!isSales && <TableCell className="whitespace-nowrap text-right font-mono text-xs">{formatOrderMoney((Number(line.qty) || 0) * (Number(line.harga) || 0) * (1 - (Number(line.diskon) || 0) / 100), header.currency)}</TableCell>}
+                            {/* Update #002 (khusus PO): Total Harga read-only = qty × harga − diskon nominal (#086), lalu relasi SO + jenis belanja per baris. */}
+                            {!isSales && <TableCell className="whitespace-nowrap text-right font-mono text-xs">{formatOrderMoney((Number(line.qty) || 0) * (Number(line.harga) || 0) - (Number(line.diskon) || 0), header.currency)}</TableCell>}
                             {!isSales && (
                               <TableCell>
                                 <SearchableDropdown value={line.salesOrderId || ''} onValueChange={(value) => updateLine(line.key, 'salesOrderId', value)} options={soOptions} allOption={{ id: '', label: 'Tanpa SO' }} placeholder="Tanpa SO" disabled={disabled} compact />
@@ -1452,7 +1670,8 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
                   </div>
                 )}
                 <div className="grid gap-4 md:grid-cols-2">
-                  {input('diskonGlobal', 'Diskon Global %', 'number')}
+                  {/* === Update #086 — diskon global NOMINAL Rp (semula persen): label tanpa %; subtotal sudah neto baris. === */}
+                  {input('diskonGlobal', 'Diskon Global', 'number')}
                   {/* === Update #042 — input PPN % DIHAPUS dari form SO (pajak
                     hanya di INVOICE; PO memakai kartu Pajak di atas). === */}
                 </div>

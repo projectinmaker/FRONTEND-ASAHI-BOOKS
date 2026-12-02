@@ -52,6 +52,11 @@ export interface OrderLine {
   bebas: boolean;
   itemNama: string;
   itemSatuan: string;
+  // === Update #086 — jejak MULTI-PENAWARAN (internal, TIDAK dikirim ke
+  // backend — serializeOrderLines membangun payload eksplisit field demi
+  // field): dipakai form SO untuk menghapus baris milik penawaran yang
+  // di-lepas dari pilihan multi-select (merge beberapa penawaran → 1 SO). ===
+  _penawaranId?: string;
   // === Update #076 — PPh23 PER ITEM (khusus PO, Opsi 1): baris ber-flag
   //  kena PPh23 dengan tarif barisnya sendiri; baris tanpa flag mengikuti
   //  tarif dokumen (bila aktif). total_pph23 = Σ PPh23 per baris. ===
@@ -87,9 +92,12 @@ export function serializeOrderLines(lines: OrderLine[], kind?: OrderKind) {
     .map((line) => {
       const qty = Number(line.qty);
       const harga = Number(line.harga);
+      // === Update #086 — diskon baris NOMINAL Rp (semula persen): subtotal
+      // baris = harga × qty − diskon. Backend (document_totals.refresh_totals)
+      // memvalidasi diskon tidak melebihi nilai bruto baris. ===
       const diskon = Number(line.diskon);
       // === Update #042 — DP per baris DIHAPUS: baris SO selalu nilai penuh
-      // (subTotal = qty × harga × (1 − diskon%)); nilai tagih bertahap kini
+      // (subTotal = qty × harga − diskon nominal); nilai tagih bertahap kini
       // dikendalikan field DP/Pelunasan di header INVOICE. ===
       return {
         barangId: line.bebas ? null : line.barangId,
@@ -104,7 +112,9 @@ export function serializeOrderLines(lines: OrderLine[], kind?: OrderKind) {
         harga,
         qty,
         diskon,
-        subTotal: qty * harga * (1 - diskon / 100),
+        // === Update #086 — diskon NOMINAL Rp: subTotal = harga × qty − diskon
+        // (semula qty × harga × (1 − diskon%)). ===
+        subTotal: qty * harga - diskon,
         salesOrderId: line.salesOrderId || null,
         jenisPembelian: line.jenisPembelian || null,
         // Update #037 — jejak baris ROP ikut terkirim (round-trip) supaya
@@ -158,12 +168,12 @@ export function newOrderHeader(rates?: { ppn?: string; pph23?: string }): OrderH
 export function orderHeaderFromResponse(order: OrderResponse): OrderHeader {
   const header = newOrderHeader();
   const record = order as unknown as Record<string, unknown>;
-  // === Update #061 — field tarif/persentase (ppn, pph23, diskonGlobal)
-  // dipangkas desimalnya: backend (Pydantic) menserialisasi Decimal sebagai
-  // string "11.00" / "2.00" / "0.00"; tanpa pemangkasan, input number di
-  // form edit/detail PO tampil "11,00" / "2,00" / "0,00" (locale id-ID).
-  // serializeOrderHeader tetap memakai Number() sehingga perbandingan di
-  // buildOrderUpdate / orderSaveMismatches tidak berubah perilaku. ===
+  // === Update #061 — field tarif/persentase dipangkas desimalnya (diskonGlobal
+  // kini NOMINAL Rp — Update #086 — pemangkasan tetap aman: backend
+  // (Pydantic) menserialisasi Decimal sebagai string "250000.00"; tanpa
+  // pemangkasan, input number di form edit/detail tampil desimal locale
+  // id-ID). serializeOrderHeader tetap memakai Number() sehingga perbandingan
+  // di buildOrderUpdate / orderSaveMismatches tidak berubah perilaku. ===
   const rateKeys: ReadonlySet<string> = new Set(['ppn', 'pph23', 'diskonGlobal']);
   for (const key of Object.keys(header) as OrderHeaderKey[]) {
     const value = record[key];
@@ -176,6 +186,8 @@ export function serializeOrderHeader(kind: OrderKind, header: OrderHeader) {
   const result: Record<string, string | number | boolean | null> = {};
   for (const key of [...commonKeys, ...(kind === 'sales' ? salesKeys : purchaseKeys)]) {
     if (key === 'ppn' || key === 'diskonGlobal' || key === 'pph23') {
+      // Update #086 — diskonGlobal nominal Rp (tetap Number; tarif ppn/pph23
+      // persen seperti sebelumnya).
       if (header[key] !== '') result[key] = Number(header[key]);
     } else if (key === 'ppnApplicable' || key === 'pph23Applicable') {
       // Update ASAHI PPh23-PPN: boolean fields (bukan string).
@@ -227,6 +239,10 @@ export function orderSaveMismatches(kind: OrderKind, requested: Record<string, u
 
 export async function persistOrder(kind: OrderKind, payload: Record<string, unknown>, id?: string, onSaved?: (order: OrderResponse) => void) {
   const endpoint = orderEndpoint(kind);
+  // === Update #086 — payload create SO boleh membawa `penawaranIds: string[]`
+  // (multi-penawaran → 1 SO; camelCase alias dari `penawaran_ids` backend)
+  // di samping `penawaranId` (sumber primer) — payload dibangun oleh form
+  // (order-document-form.tsx) dan diteruskan apa adanya ke endpoint. ===
   if (id) {
     const latest = await api.get<OrderResponse>(`${endpoint}/${id}`);
     if (!canEditOrder(latest.status, kind)) throw new Error(`Dokumen berstatus ${latest.status}. Hanya dokumen DRAFT yang dapat diedit. Muat ulang dokumen.`);

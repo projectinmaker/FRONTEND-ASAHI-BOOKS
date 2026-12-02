@@ -305,7 +305,9 @@ function PenawaranDetailTable({ rows, setRows, barangOptions, satuanOptions, kat
               <TableHead className="w-[110px]">Satuan</TableHead>
               <TableHead className="w-[120px] text-right">Harga Satuan</TableHead>
               <TableHead className="w-[80px] text-right">Qty</TableHead>
-              <TableHead className="w-[90px] text-right">Diskon %</TableHead>
+              {/* === Update #086 — diskon baris kini NOMINAL Rp (bukan persen):
+                  subtotal baris = qty × harga − diskon. === */}
+              <TableHead className="w-[120px] text-right">Diskon</TableHead>
               <TableHead className="w-[140px] text-right">Subtotal</TableHead>
               <TableHead className="w-[40px]" />
             </TableRow>
@@ -315,7 +317,8 @@ function PenawaranDetailTable({ rows, setRows, barangOptions, satuanOptions, kat
               const q = parseFloat(row.qty) || 0;
               const h = parseFloat(row.harga) || 0;
               const d = parseFloat(row.diskon) || 0;
-              const rowSub = q * h * (1 - d / 100);
+              // === Update #086 — diskon NOMINAL Rp: subtotal baris = qty × harga − diskon. ===
+              const rowSub = q * h - d;
               // Update #031 — saran katalog utk baris bebas (maks 5, filter nama).
               const saran = row.bebas && row.itemNama.trim() ? katalogItems.filter((k) => k.nama.toLowerCase().includes(row.itemNama.trim().toLowerCase()) && k.nama !== row.itemNama).slice(0, 5) : [];
               return (
@@ -387,7 +390,9 @@ function PenawaranDetailTable({ rows, setRows, barangOptions, satuanOptions, kat
                     <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={1} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} />
                   </TableCell>
                   <TableCell>
-                    <Input type="number" className="h-8 text-right text-xs" value={row.diskon} min={0} max={100} onChange={(e) => updateRow(row.id, 'diskon', e.target.value)} />
+                    {/* === Update #086 — diskon NOMINAL Rp (tanpa batas 0–100
+                        persen; angka bisa besar). === */}
+                    <Input type="number" className="h-8 text-right text-xs" value={row.diskon} placeholder="0" onChange={(e) => updateRow(row.id, 'diskon', e.target.value)} />
                   </TableCell>
                   <TableCell className="text-right font-mono text-xs font-medium">{formatRp(rowSub)}</TableCell>
                   <TableCell>
@@ -484,8 +489,12 @@ function PenawaranBiayaTable({ rows, setRows }: { rows: PenawaranBiayaRow[]; set
 // === Update #066 — PPN & PPh23 KEMBALI ke penawaran (mirror form PO /
 // Invoice Penjualan): pemanggil mengirim 0 bila checkbox pajak mati;
 // grand total = subtotal − diskon + biaya + PPN − PPh23. ===
-function TotalsBreakdown({ subtotal, diskonGlobalPct, ppnPct, totalBiayaTambahan, pph23Pct = 0 }: { subtotal: number; diskonGlobalPct: number; ppnPct: number; totalBiayaTambahan: number; pph23Pct?: number }) {
-  const totalDiskon = subtotal * (diskonGlobalPct / 100);
+// === Update #086 — DISKON NOMINAL Rp (semula persen, per item & global):
+// subtotal di sini = Σ rowSub (SUDAH neto diskon per baris), jadi totalDiskon
+// = diskonGlobal (nominal, dipotong langsung) dan dasarPajak = subtotal −
+// diskonGlobal. Total pajak tetap tarif PERSEN (hanya diskon yang berubah). ===
+function TotalsBreakdown({ subtotal, diskonGlobal, ppnPct, totalBiayaTambahan, pph23Pct = 0 }: { subtotal: number; diskonGlobal: number; ppnPct: number; totalBiayaTambahan: number; pph23Pct?: number }) {
+  const totalDiskon = diskonGlobal;
   const dasarPajak = subtotal - totalDiskon;
   const ppnAmount = dasarPajak * (ppnPct / 100);
   const pph23Amount = dasarPajak * (pph23Pct / 100);
@@ -497,9 +506,10 @@ function TotalsBreakdown({ subtotal, diskonGlobalPct, ppnPct, totalBiayaTambahan
         <span className="text-muted-foreground">Subtotal</span>
         <span className="font-mono">{formatRp(subtotal)}</span>
       </div>
-      {diskonGlobalPct > 0 && (
+      {diskonGlobal > 0 && (
         <div className="flex justify-between text-xs">
-          <span className="text-muted-foreground pl-3">- Diskon ({diskonGlobalPct}%)</span>
+          {/* === Update #086 — nominal Rp (tanpa “%”). === */}
+          <span className="text-muted-foreground pl-3">- Diskon</span>
           <span className="font-mono text-destructive">({formatRp(totalDiskon)})</span>
         </div>
       )}
@@ -639,8 +649,9 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
   // ══════════════════════════════════════════════════════════════════
   // === Update #032 — REVISI PENAWARAN: dokumen baru nomor sama (Rev. N) ===
   // Hanya untuk status SELESAI (DRAFT cukup diedit; DIREVISI terkunci).
-  // Setelah dibuat: dokumen baru DRAFT dibuka di form edit + list direfresh
-  // (dokumen asal berubah jadi DIREVISI).
+  // === Update #086 — hasil revisi LANGSUNG FINAL (SELESAI, mirror create
+  // penawaran baru): siap dibuatkan SO / direvisi lagi; perubahan isi
+  // berikutnya lewat revisi baru. Dokumen asal → DIREVISI + list direfresh.
   // ══════════════════════════════════════════════════════════════════
   const [revisiTarget, setRevisiTarget] = useState<PenawaranResponse | null>(null);
   const [revisiSubmitting, setRevisiSubmitting] = useState(false);
@@ -651,11 +662,12 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
     try {
       const baru = await api.post<PenawaranResponse>(`/penjualan/penawaran/${revisiTarget.id}/revisi`);
       toast.success(`Revisi penawaran dibuat: ${baru.noPenawaran} Rev. ${baru.revisiKe}`, {
-        description: 'Dokumen baru berstatus DRAFT (bisa diedit). Dokumen lama menjadi DIREVISI — terkunci, jejak harga lama tetap utuh.'
+        description: 'Dokumen baru berstatus SELESAI / FINAL (Update #086) — siap dibuatkan SO atau direvisi lagi. Dokumen lama menjadi DIREVISI — terkunci, jejak harga lama tetap utuh.'
       });
       setRevisiTarget(null);
       fetchData();
-      // Buka form edit dokumen revisi baru (langsung bisa disunting).
+      // === Update #086 — buka form dokumen revisi baru (berstatus SELESAI /
+      // FINAL — form tampil baca-saja; perubahan isi lewat revisi berikutnya).
       openFormTab({
         title: `Edit ${baru.noPenawaran} Rev. ${baru.revisiKe}`,
         module: 'sales',
@@ -876,14 +888,21 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
                               </Button>
                             )}
                             {/* === Update #032 — REVISI: penawaran SELESAI digantikan
-                                dokumen baru (nomor sama + Rev. N, status DRAFT). */}
+                                dokumen baru (nomor sama + Rev. berikutnya).
+                                === Update #086 — hasil revisi LANGSUNG SELESAI
+                                (FINAL, mirror penawaran baru) — bukan DRAFT. === */}
                             {d.status === 'SELESAI' && (
                               <Button variant="outline" size="sm" className="h-7 px-2 text-xs text-sky-700 hover:text-sky-800" onClick={() => setRevisiTarget(d)} title="Buat dokumen revisi (nomor sama + Rev. berikutnya)">
                                 <History className="mr-1 h-3.5 w-3.5" /> Revisi
                               </Button>
                             )}
-                            {d.status === 'DRAFT' && (
-                              <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive hover:text-destructive" onClick={() => setCancelTarget(d.id)}>
+                            {/* === Update #086 — Hapus: DRAFT (legacy pra-#086)
+                                ATAU SELESAI yang BELUM pernah dipakai SO
+                                (digunakanCount 0); penawaran yang SUDAH dipakai
+                                SO ditolak backend (guard hard-delete) — tombol
+                                disembunyikan. === */}
+                            {(d.status === 'DRAFT' || (d.status === 'SELESAI' && (d.digunakanCount ?? 0) === 0)) && (
+                              <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive hover:text-destructive" onClick={() => setCancelTarget(d.id)} title={d.status === 'SELESAI' ? 'Penawaran final belum pernah dipakai SO — bisa dihapus' : undefined}>
                                 Hapus
                               </Button>
                             )}
@@ -919,9 +938,11 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
 
       {/* ══════════════════════════════════════════════════════════════════
           === Update #032 — Konfirmasi REVISI PENAWARAN ===
-          Dokumen baru: nomor SAMA + Rev. berikutnya, status DRAFT (editable);
-          dokumen asal → DIREVISI (terkunci — jejak harga lama utuh untuk
-          audit). SO-SO lama yang dibuat dari asal TIDAK berubah.
+          === Update #086 — dokumen baru: nomor SAMA + Rev. berikutnya,
+          status LANGSUNG SELESAI (FINAL — mirror penawaran baru; siap
+          dibuatkan SO / direvisi lagi); dokumen asal → DIREVISI (terkunci
+          — jejak harga lama utuh untuk audit). SO-SO lama yang dibuat
+          dari asal TIDAK berubah.
           ══════════════════════════════════════════════════════════════════ */}
       <AlertDialog
         open={!!revisiTarget}
@@ -937,7 +958,7 @@ export function PenawaranTab({ pelangganOptions, refreshKey }: { pelangganOption
                 {revisiTarget?.noPenawaran}
                 {revisiTarget && revisiTarget.revisiKe > 1 ? ` (Rev. ${revisiTarget.revisiKe})` : ''}
               </span>{' '}
-              akan dibuatkan dokumen revisi: nomor quotation <strong>TETAP SAMA</strong> dengan penanda <strong>Rev. {(revisiTarget?.revisiKe || 1) + 1}</strong>, seluruh item & harga disalin utuh, status <strong>Draft</strong> (langsung bisa diedit). Dokumen asal berubah menjadi <strong>Direvisi</strong> — terkunci dan tidak bisa dipakai membuat SO; jejak harga lama tetap utuh untuk audit. SO-SO yang sudah dibuat dari dokumen asal TIDAK ikut berubah.
+              akan dibuatkan dokumen revisi: nomor quotation <strong>TETAP SAMA</strong> dengan penanda <strong>Rev. {(revisiTarget?.revisiKe || 1) + 1}</strong>, seluruh item & harga disalin utuh, status <strong>Selesai (FINAL)</strong> — langsung bisa dibuatkan SO atau direvisi lagi; perubahan isi berikutnya lewat revisi baru (Update #086). Dokumen asal berubah menjadi <strong>Direvisi</strong> — terkunci dan tidak bisa dipakai membuat SO; jejak harga lama tetap utuh untuk audit. SO-SO yang sudah dibuat dari dokumen asal TIDAK ikut berubah.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1280,13 +1301,15 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
     };
   }, [editId]);
 
+  // === Update #086 — subtotal form = Σ (qty × harga − diskon nominal per
+  // baris) — neto diskon per baris (mirror rumus backend refresh_totals). ===
   const formSubtotal = useMemo(
     () =>
       fDetail.reduce((s, r) => {
         const q = parseFloat(r.qty) || 0;
         const h = parseFloat(r.harga) || 0;
         const d = parseFloat(r.diskon) || 0;
-        return s + q * h * (1 - d / 100);
+        return s + q * h - d;
       }, 0),
     [fDetail]
   );
@@ -1353,10 +1376,12 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
               qty,
               harga,
               diskon,
-              subTotal: qty * harga * (1 - diskon / 100)
+              // === Update #086 — diskon nominal Rp: subTotal = qty × harga − diskon. ===
+              subTotal: qty * harga - diskon
             };
           }
-          return { barangId: r.barangId, katalogId: null, itemNama: null, itemSatuan: null, satuanId: r.satuanId || null, qty, harga, diskon, subTotal: qty * harga * (1 - diskon / 100) };
+          // === Update #086 — diskon nominal Rp: subTotal = qty × harga − diskon. ===
+          return { barangId: r.barangId, katalogId: null, itemNama: null, itemSatuan: null, satuanId: r.satuanId || null, qty, harga, diskon, subTotal: qty * harga - diskon };
         });
       const biaya: TransaksiBiayaCreate[] = fBiayaTambahan.filter((b) => b.nama).map((b) => ({ nama: b.nama, jumlah: parseFloat(b.jumlah) || 0 }));
       const body: PenawaranCreate = {
@@ -1390,7 +1415,11 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
         toast.success('Penawaran berhasil diperbarui');
       } else {
         await api.post<PenawaranResponse>('/penjualan/penawaran', body);
-        toast.success('Penawaran berhasil dibuat');
+        // === Update #086 — penawaran baru LANGSUNG berstatus SELESAI (FINAL,
+        // bukan DRAFT): bisa langsung dibuatkan SO / direvisi. ===
+        toast.success('Penawaran berhasil dibuat — berstatus Selesai (FINAL)', {
+          description: 'Penawaran final (Update #086): siap dibuatkan SO atau direvisi. Perubahan isi berikutnya lewat tombol Revisi.'
+        });
         // === Update #057 — draft dibuang setelah create sukses. ===
         draft.clearDraft();
       }
@@ -1533,7 +1562,11 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
 
           {readOnly && (
             <p className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-              Penawaran berstatus {editStatus || '-'}. Hanya penawaran DRAFT yang dapat diubah; form ini menjadi baca saja.{editStatus === 'DIREVISI' ? ' Dokumen ini sudah digantikan revisi lebih baru — tersimpan untuk jejak audit.' : ''}
+              {/* === Update #086 — penawaran baru LANGSUNG SELESAI (FINAL): hanya
+                  DRAFT legacy pra-#086 yang bisa diedit langsung; dokumen final
+                  diubah lewat tombol Revisi di daftar. === */}
+              Penawaran berstatus {editStatus || '-'}. Hanya penawaran DRAFT (legacy pra-Update #086) yang dapat diubah; form ini menjadi baca saja. Penawaran baru langsung berstatus SELESAI (FINAL) saat dibuat — gunakan tombol <strong>Revisi</strong> di daftar untuk perubahan isi, atau <strong>Buat SO</strong> untuk mengonversinya.
+              {editStatus === 'DIREVISI' ? ' Dokumen ini sudah digantikan revisi lebih baru — tersimpan untuk jejak audit.' : ''}
             </p>
           )}
           {/* Update #031 — revisi penawaran = edit DRAFT (opsi user); pelanggan &
@@ -1721,8 +1754,12 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
           <Separator />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label className="text-xs font-medium">Diskon Global %</Label>
-              <Input type="number" className="h-9 text-xs" value={fDiskonGlobal} min={0} max={100} onChange={(e) => setFDiskonGlobal(e.target.value)} disabled={readOnly} />
+              {/* === Update #086 — diskon global NOMINAL Rp (semula "Diskon
+                  Global %"): dipotong LANGSUNG dari subtotal (Σ neto baris);
+                  backend menyimpannya apa adanya (bukan dikali persen). === */}
+              <Label className="text-xs font-medium">Diskon Global</Label>
+              <Input type="number" className="h-9 text-xs" value={fDiskonGlobal} placeholder="0" onChange={(e) => setFDiskonGlobal(e.target.value)} disabled={readOnly} />
+              <p className="text-[11px] text-muted-foreground">Nominal Rupiah — dipotong langsung dari subtotal setelah diskon per baris (Update #086).</p>
             </div>
           </div>
           {/* === Update #066 — kartu Pajak terpadu (mirror form PO & Invoice
@@ -1767,7 +1804,7 @@ export function PenawaranCreateForm({ editId, subPage = 'penawaran' }: { editId?
               </label>
             </div>
           </div>
-          <TotalsBreakdown subtotal={formSubtotal} diskonGlobalPct={parseFloat(fDiskonGlobal) || 0} ppnPct={fPpnApplicable ? parseFloat(fPpn) || 0 : 0} totalBiayaTambahan={formTotalBiaya} pph23Pct={fPph23Applicable ? parseFloat(fPph23) || 0 : 0} />
+          <TotalsBreakdown subtotal={formSubtotal} diskonGlobal={parseFloat(fDiskonGlobal) || 0} ppnPct={fPpnApplicable ? parseFloat(fPpn) || 0 : 0} totalBiayaTambahan={formTotalBiaya} pph23Pct={fPph23Applicable ? parseFloat(fPph23) || 0 : 0} />
           <div className="space-y-1.5">
             <Label className="text-xs font-medium">Keterangan</Label>
             <Textarea className="text-xs min-h-[60px]" value={fKeterangan} onChange={(e) => setFKeterangan(e.target.value)} placeholder="Catatan tambahan..." disabled={readOnly} />
@@ -1816,7 +1853,11 @@ function mapPenawaranData(d: PenawaranResponse): PenawaranData {
       barang: r.barang?.nama || r.itemNama || '',
       harga: Number(r.harga) || 0,
       qty: Number(r.qty) || 0,
+      // === Update #086 — diskon baris NOMINAL Rp (diteruskan apa adanya);
+      // subTotal baris = nilai NETO tersimpan backend (qty × harga − diskon)
+      // → dipakai kolom "Total Harga" cetakan. ===
       diskon: Number(r.diskon) || 0,
+      subTotal: r.subTotal != null ? Number(r.subTotal) || 0 : undefined,
       satuan: r.satuan?.nama || r.itemSatuan || ''
     })),
     biayaTambahan: (d.biayaTambahan || []).map<BiayaTambahan>((b) => ({
@@ -1824,7 +1865,12 @@ function mapPenawaranData(d: PenawaranResponse): PenawaranData {
       nama: b.nama || '',
       jumlah: Number(b.jumlah) || 0
     })),
+    // === Update #086 — diskon NOMINAL Rp diteruskan apa adanya ke template:
+    // diskonGlobal (nominal), totalDiskon (Σ diskon baris + global — nilai
+    // final backend) & grandTotal tersimpan (SummaryTable mode nominal). ===
     diskonGlobal: Number(d.diskonGlobal) || 0,
+    totalDiskon: Number(d.totalDiskon) || 0,
+    grandTotal: Number(d.grandTotal) || 0,
     // === Update #066 — pajak penawaran opsional (mirror cetakan PO): flag +
     // tarif + total pajak TERSIMPAN (string Decimal → Number) — baris PPN (+)
     // & PPh23 (−) di cetakan hanya tampil bila flag aktif & nilai > 0. ===

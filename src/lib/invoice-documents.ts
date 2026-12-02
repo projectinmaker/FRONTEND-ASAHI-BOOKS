@@ -21,6 +21,10 @@ export function invoiceSaveMismatches(requested: PurchaseInvoiceCreate | Purchas
   return issues;
 }
 
+// === Update #086 — createPurchaseInvoice hanya MENERUSKAN payload ke backend
+// (tidak menghitung subTotal): rumus subTotal baris nominal Rp
+// (harga × qty − diskon) dihitung di form Invoice Pembelian
+// (components/erp/purchasing/index.tsx) — serializer tidak perlu diubah. ===
 export async function createPurchaseInvoice(payload: PurchaseInvoiceCreate, onSaved: (saved: PurchaseInvoiceResponse) => void) {
   const saved = await api.post<PurchaseInvoiceResponse>('/pembelian/purchase-invoice', { ...payload, autoPostJurnal: false });
   onSaved(saved); // Preserve the created document before checking ignored fields; never POST a duplicate on retry.

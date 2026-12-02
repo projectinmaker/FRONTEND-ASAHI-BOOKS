@@ -1111,6 +1111,7 @@ export interface PenawaranDetailCreate {
   satuanId?: string | null;
   qty: number;
   harga: number;
+  /** === Update #086 — diskon baris NOMINAL Rp (semula persen): subTotal baris = harga × qty − diskon. === */
   diskon?: number;
   subTotal?: number;
   keterangan?: string | null;
@@ -1133,6 +1134,7 @@ export interface PenawaranCreate {
   customerPoNumber?: string | null;
   customerCode?: string | null;
   mataUang?: string;
+  /** === Update #086 — diskon global NOMINAL Rp (semula persen) — dipotong langsung dari subtotal. === */
   diskonGlobal?: number;
   // === Update #066 — PPN & PPh23 OPSIONAL (mirror Purchase Order):
   // flag dari checkbox form; totalPpn menambah & totalPph23 memotong grand
@@ -1177,6 +1179,7 @@ export interface PenawaranResponse {
   customerPoNumber?: string | null;
   customerCode?: string | null;
   mataUang: string;
+  /** === Update #086 — diskon global NOMINAL Rp (semula persen). === */
   diskonGlobal: string;
   // === Update #066 — pajak penawaran opsional (mirror PO): flag + tarif
   // (prefill edit) dan total pajak (grandTotal sudah termasuk keduanya).
@@ -1188,6 +1191,7 @@ export interface PenawaranResponse {
   totalPpn: string;
   totalPph23: string;
   subTotal: string;
+  /** === Update #086 — totalDiskon = Σ diskon baris + diskonGlobal (semuanya nominal Rp). === */
   totalDiskon: string;
   totalBiayaTambahan: string;
   grandTotal: string;
@@ -1285,6 +1289,17 @@ export interface PenawaranSoRingkas {
   tanggal: string;
   status: string;
   grandTotal: string;
+}
+
+// === Update #086 — penawaran SUMBER sebuah SO (merge multi-penawaran → 1 SO):
+// dipakai SalesOrderResponse.penawaranSumberList (backend BaseSchema alias
+// camelCase atas penawaran_sumber_list). Sumber tunggal → 1 item (mirror
+// penawaranId); SO manual → kosong. Field opsional dipakai UI. ===
+export interface PenawaranSumberRingkas {
+  id: string;
+  noPenawaran: string;
+  revisiKe?: number;
+  grandTotal?: number | string;
 }
 
 // === Update #032 — baris dropdown "Pilih Penawaran" di form Sales Order
@@ -1766,6 +1781,7 @@ export interface SalesOrderDetailCreate {
   itemSatuan?: string | null;
   harga: number;
   qty: number;
+  /** === Update #086 — diskon baris NOMINAL Rp (semula persen): subTotal baris = harga × qty − diskon. === */
   diskon?: number | null;
   subTotal?: number;
   // === Update #042 — field `dp` per-baris DIHAPUS: DP/Pelunasan kini satu
@@ -1789,12 +1805,18 @@ export interface SalesOrderCreate {
   // === Update #032 — link penawaran sumber ("Pilih Penawaran" di form SO /
   // tombol konversi). Repeat order: satu penawaran boleh dipakai banyak SO. ===
   penawaranId?: string | null;
+  // === Update #086 — SO dari BEBERAPA penawaran sekaligus (merge 2
+  // penawaran → 1 SO): daftar ID seluruh penawaran sumber. penawaranId =
+  // sumber PRIMER (penawaran pertama daftar); kosong = SO manual / satu
+  // sumber (penawaranId saja). ===
+  penawaranIds?: string[];
 
   tanggal: string;
   pelangganId: string;
   syaratBayarId?: string | null;
   tanggalPengiriman?: string | null;
   alamatPengiriman?: string | null;
+  /** === Update #086 — diskon global NOMINAL Rp (semula persen). === */
   diskonGlobal?: number | null;
   // === Update #042 — PPN DIHAPUS dari SO (pajak hanya di INVOICE): field
   // ppn tidak lagi dikirim/tersimpan; grand total = subtotal − diskon + biaya. ===
@@ -1841,11 +1863,16 @@ export interface SalesOrderResponse {
   penawaranId?: string | null;
   penawaranNo?: string | null;
   penawaranRevisi?: number | null;
+  // === Update #086 — daftar SEMUA penawaran sumber SO (merge multi-
+  // penawaran): sumber tunggal → 1 item (mirror penawaranId); SO manual →
+  // kosong. Field opsional dipakai UI. ===
+  penawaranSumberList?: PenawaranSumberRingkas[];
   tanggal: string;
   pelangganId: string;
   syaratBayarId: string | null;
   tanggalPengiriman: string | null;
   alamatPengiriman: string | null;
+  /** === Update #086 — diskon global NOMINAL Rp (semula persen). === */
   diskonGlobal: number;
   // === Update #042 — ppn/totalPpn DIHAPUS: SO tidak lagi ber-PPN (PPN hanya
   // di INVOICE; dasarPajak ikut dihapus karena tak bermakna tanpa PPN).
@@ -1854,6 +1881,7 @@ export interface SalesOrderResponse {
   /** @deprecated Retained only for legacy responses. */
   autoPostJurnal: boolean;
   subTotal: number;
+  /** === Update #086 — totalDiskon = Σ diskon baris + diskonGlobal (semuanya nominal Rp). === */
   totalDiskon: number;
   totalBiayaTambahan: number;
   grandTotal: number;
@@ -2161,6 +2189,7 @@ export interface PurchaseOrderDetailCreate {
   itemSatuan?: string | null;
   harga: number;
   qty: number;
+  /** === Update #086 — diskon baris NOMINAL Rp (semula persen): subTotal baris = harga × qty − diskon. === */
   diskon?: number | null;
   subTotal?: number;
   // === Update #002 — tracking per baris: SO asal + jenis belanja ===
@@ -2214,6 +2243,7 @@ export interface PurchaseOrderCreate {
   supplierId: string;
   tanggalKirim?: string | null;
   alamat?: string | null;
+  /** === Update #086 — diskon global NOMINAL Rp (semula persen). === */
   diskonGlobal?: number | null;
   ppn?: number;
   // === Update ASAHI — pilihan PPh23/PPN (bisa keduanya/salah satu/tidak sama sekali) ===
@@ -2245,6 +2275,7 @@ export interface PurchaseOrderUpdate {
   supplierId?: string;
   tanggalKirim?: string | null;
   alamat?: string | null;
+  /** === Update #086 — diskon global NOMINAL Rp (semula persen). === */
   diskonGlobal?: number | null;
   ppn?: number;
   // === Update ASAHI — pilihan PPh23/PPN ===
@@ -2330,6 +2361,7 @@ export interface PurchaseInvoiceDetailCreate {
   itemSatuan?: string | null;
   harga: number;
   qty: number;
+  /** === Update #086 — diskon baris NOMINAL Rp (semula persen): subTotal baris = harga × qty − diskon. === */
   diskon?: number | null;
   subTotal: number;
   // === Phase 5 — source-line trace (optional, kalau di-set dari receipt line) ===
@@ -2352,6 +2384,7 @@ export interface PurchaseInvoiceCreate {
   supplierId: string;
   noFaktur: string;
   alamat?: string | null;
+  /** === Update #086 — diskon global NOMINAL Rp (semula persen). === */
   diskonGlobal?: number | null;
   ppn?: number;
   // Update #052 — PPN bisa dimatikan per invoice (mirror PO/SI).
@@ -2373,6 +2406,7 @@ export interface PurchaseInvoiceUpdate {
   supplierId?: string;
   noFaktur?: string | null;
   alamat?: string | null;
+  /** === Update #086 — diskon global NOMINAL Rp (semula persen). === */
   diskonGlobal?: number | null;
   ppn?: number;
   // Update #052 — PPN per invoice bisa dimatikan (draft saja).
