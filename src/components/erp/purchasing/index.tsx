@@ -1237,25 +1237,37 @@ export function PenerimaanCreateForm({ initialPurchaseOrderId }: { initialPurcha
           return;
         }
         setFDetail(
-          rows.map((d) => ({
-            id: crypto.randomUUID(),
-            // === Update #076 — baris item bebas (barang NULL) dari PO:
-            // barangId kosong + nama/satuan teks snapshot. ===
-            barangId: d.barangId || '',
-            bebas: !d.barangId,
-            itemNama: d.itemNama || '',
-            itemSatuan: d.itemSatuan || '',
-            kodeBarang: d.kodeBarang || '',
-            barangNama: d.namaBarang || d.itemNama || '',
-            harga: String(d.harga ?? 0),
-            qty: String(d.sisaTerima),
-            diskon: String(d.diskon ?? 0),
-            satuanId: d.satuanId || '',
-            satuanNama: d.satuanNama || '',
-            hargaPerolehan: String(Math.round(((Number(d.harga) || 0) * (100 - (Number(d.diskon) || 0))) / 100)),
-            tanggalKedaluwarsa: '',
-            purchaseOrderDetailId: d.purchaseOrderDetailId
-          }))
+          rows.map((d) => {
+            // === Update #090 — BUG "Harga perolehan tidak boleh negatif":
+            // formula lama memakai diskon PERSEN (harga × (100 − d) / 100)
+            // padahal diskon baris PO sudah NOMINAL Rp sejak #086 — diskon
+            // Rp ≥ 100 membuat harga perolehan NEGATIF (ditolak backend saat
+            // finalisasi). Neto satuan kini dihitung sama dengan fallback
+            // backend finish_penerimaan: (harga × qty PO − diskon) / qty PO. ===
+            const hargaPo = Number(d.harga) || 0;
+            const diskonPo = Number(d.diskon) || 0;
+            const qtyPo = Number(d.qtyPesanan) || 0;
+            const hargaNetoSatuan = qtyPo > 0 ? (hargaPo * qtyPo - diskonPo) / qtyPo : hargaPo;
+            return {
+              id: crypto.randomUUID(),
+              // === Update #076 — baris item bebas (barang NULL) dari PO:
+              // barangId kosong + nama/satuan teks snapshot. ===
+              barangId: d.barangId || '',
+              bebas: !d.barangId,
+              itemNama: d.itemNama || '',
+              itemSatuan: d.itemSatuan || '',
+              kodeBarang: d.kodeBarang || '',
+              barangNama: d.namaBarang || d.itemNama || '',
+              harga: String(d.harga ?? 0),
+              qty: String(d.sisaTerima),
+              diskon: String(d.diskon ?? 0),
+              satuanId: d.satuanId || '',
+              satuanNama: d.satuanNama || '',
+              hargaPerolehan: String(Math.round(hargaNetoSatuan)),
+              tanggalKedaluwarsa: '',
+              purchaseOrderDetailId: d.purchaseOrderDetailId
+            };
+          })
         );
       } catch {
         // Gagal memuat sisa PO — biarkan user isi baris manual (tanpa link)

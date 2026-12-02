@@ -479,11 +479,15 @@ function parseDoHarga(harga: number | string | null | undefined): number | null 
   return Number.isFinite(n) ? n : null;
 }
 
-// Nominal baris DO = harga × qty × (1 − diskon %). harga null → null ("-").
+// Nominal baris DO = harga × qty − diskon. harga null → null ("-").
+// === Update #090 — diskon snapshot DO NOMINAL Rp sejak #086 (backfill
+// migrasi cp0000000044; mirror PengirimanBarangDetail.diskon). Semula
+// harga × qty × (1 − diskon %) — matematika persen lama menghasilkan
+// nilai SALAH/negatif setelah diskon berganti semantik ke rupiah. ===
 function doLineNominal(harga: number | string | null | undefined, qty: number | string | null | undefined, diskon: number | string | null | undefined): number | null {
   const h = parseDoHarga(harga);
   if (h === null) return null;
-  return h * (Number(qty) || 0) * (1 - (Number(diskon) || 0) / 100);
+  return h * (Number(qty) || 0) - (Number(diskon) || 0);
 }
 
 // Σ qty seluruh baris DO (daftar DO & footer form edit).
