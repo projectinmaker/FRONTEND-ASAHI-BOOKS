@@ -698,7 +698,7 @@ export function DetailRopTab({ supplierOptions, refreshKey }: { supplierOptions:
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-base">Detail ROP — Item yang Dibutuhkan</CardTitle>
-                  <CardDescription>Seluruh item dari ROP berstatus DIBUAT. Centang item yang mau dibelanjakan (boleh lintas ROP) → pilih supplier → buat PO DRAFT. Qty belanja otomatis = kekurangan (qty diminta − stok gudang).</CardDescription>
+                  <CardDescription>Seluruh item dari ROP terbit (status PROSES / SELESAI — dokumen lama DIBUAT). Centang item yang mau dibelanjakan (boleh lintas ROP) → pilih supplier → buat PO DRAFT. Qty belanja otomatis = kekurangan (qty diminta − stok gudang).</CardDescription>
                 </div>
                 <div className="flex items-center gap-2">
                   <Button variant="outline" size="sm" onClick={fetchData} disabled={loading} title="Muat ulang daftar">

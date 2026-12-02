@@ -288,7 +288,8 @@ export function RequestOrderPartPDFTemplate({ data }: { data: RequestOrderPartPr
 
 export function mapRopPrintData(d: RequestOrderPart): RequestOrderPartPrintData {
   return {
-    nomor: d.noRop || '',
+    // === Update #085 — nomor cetak menampilkan revisi ("... Rev.N") ===
+    nomor: d.rev && d.rev > 0 ? `${d.noRop || ''} Rev.${d.rev}` : d.noRop || '',
     tanggal: d.tanggal || '',
     projectName: d.projectName || '',
     model: d.model || '',

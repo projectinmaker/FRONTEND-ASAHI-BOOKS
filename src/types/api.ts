@@ -3191,14 +3191,20 @@ export interface ProduksiRopTerbaruItem {
   tanggal?: string | null;
   projectName: string;
   model?: string | null;
-  status: string; // "DRAFT" | "DIBUAT"
+  /** Update #085 — DRAFT | PROSES | SELESAI (legacy DIBUAT dinormalisasi
+   *  SELESAI oleh backend); + rev untuk tampilan nomor revisi. */
+  status: string;
+  rev?: number;
   totalItem: number;
 }
 
 export interface ProduksiWidget {
   totalRop: number;
   draft: number;
-  dibuat: number;
+  /** Update #085 — status baru: proses (terbit, menunggu belanja) &
+   *  selesai (semua item dibelanjakan; termasuk legacy DIBUAT). */
+  proses: number;
+  selesai: number;
   totalPart: number;
   terbaru: ProduksiRopTerbaruItem[];
 }
@@ -4679,7 +4685,10 @@ export interface AlamatPengirimanUpdate {
 // sebelum masuk ke Purchasing
 // ═══════════════════════════════════════════════════════════════════════════
 
-export type RequestOrderPartStatus = 'DRAFT' | 'DIBUAT';
+/** === Update #085 — alur status ROP: DRAFT → (Buat ROP) → PROSES →
+ *  (semua item dibelanjakan PO aktif / stok cukup) → SELESAI otomatis.
+ *  DIBUAT = LEGACY pra-#085 — dianggap/ditampilkan sebagai SELESAI. === */
+export type RequestOrderPartStatus = 'DRAFT' | 'PROSES' | 'SELESAI' | 'DIBUAT';
 
 /** Ringkasan SO ter-link pada ROP (nested di response ROP). */
 export interface RequestOrderPartSalesOrder {
@@ -4733,6 +4742,9 @@ export interface RopBarangInfo {
 export interface RequestOrderPart {
   id: string;
   noRop: string;
+  /** Update #085 — jumlah revisi edit pasca-terbit (0 = tanpa "Rev.").
+   *  Tampilan: noRop + (rev > 0 ? ` Rev.${rev}` : ''). */
+  rev: number;
   tanggal: string;
   projectName: string;
   model: string | null;
@@ -4744,6 +4756,11 @@ export interface RequestOrderPart {
   diketahuiOleh: string | null;
   disetujuiOleh: string | null;
   status: RequestOrderPartStatus;
+  /** Update #085 — x dari "x/y item dibelanjakan PO" (form view/edit).
+   *  Item dihitung dibelanjakan bila seluruh kekurangannya tertutup PO
+   *  aktif (non-BATAL, termasuk draft) atau stok gudang mencukupi. */
+  itemDibelanjakan?: number;
+  totalItem?: number;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -4753,9 +4770,26 @@ export interface RequestOrderPart {
   items: RequestOrderPartItem[];
 }
 
-/** Baris list ROP — header + totalItem, TANPA array items. */
+/** Baris list ROP — header + totalItem + itemDibelanjakan ("x/y item"
+ *  kolom Dibelanjakan PO, tampil untuk semua status — #085), TANPA items. */
 export interface RequestOrderPartListRow extends Omit<RequestOrderPart, 'items'> {
   totalItem: number;
+  itemDibelanjakan: number;
+}
+
+/** === Update #085 — baris JSON export PDF daftar ROP
+ *  (GET /produksi/request-order-part/export-rows — mirror #080). === */
+export interface RopExportRow {
+  no_so: string | null;
+  no_rop: string;
+  tanggal: string | null;
+  project_name: string | null;
+  model: string | null;
+  customer: string | null;
+  total_item: number;
+  item_dibelanjakan: number;
+  status: string;
+  rev: number;
 }
 
 export interface RequestOrderPartItemCreate {
@@ -4787,7 +4821,8 @@ export interface RequestOrderPartCreate {
 }
 
 /** PUT partial — hanya field yang berubah; `items` bila dikirim MENGGANTI
- *  seluruh baris. Hanya boleh untuk status DRAFT. */
+ *  seluruh baris. Boleh untuk DRAFT dan PROSES (Update #085 - tiap simpan edit saat
+ * PROSES menaikkan rev; SELESAI/legacy DIBUAT terkunci). */
 export interface RequestOrderPartUpdate {
   tanggal?: string;
   projectName?: string;

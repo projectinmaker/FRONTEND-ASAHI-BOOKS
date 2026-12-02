@@ -7,23 +7,30 @@
  * - Header: Project Name, Model, Customer (READ-ONLY, otomatis dari SO yang
  *   dipilih), Tanggal, dan pemilihan SO via SearchableDropdown (kartu info SO
  *   tampil di kanan atas setelah dipilih).
- * - Tabel item (update ASAHI #003; #066): kolom NO s.d. QS SEJAJAR satu
- *   baris header; kolom terakhir KETERANGAN dibagi dua sub-kolom di bawahnya:
- *   ORDER dan STOK (kini CHECKBOX — centang = '✓' tercetak di dokumen).
- *   QS bertipe data seperti ID PART (kode, bisa alfanumerik). Kolom SUPPLIER
- *   dihapus dari tabel (Update #066; data lama tetap tersimpan).
+ * - Tabel item (update ASAHI #003; #066; #085): kolom NO | ID PART |
+ *   DESCRIPTION | MATERIAL | QTY | QS | SUPPLIER sejajar satu baris header;
+ *   kolom terakhir KETERANGAN dibagi dua sub-kolom CHECKBOX: ORDER dan STOK
+ *   (centang = '✓' tercetak di dokumen). QS bertipe data seperti ID PART.
+ *   === Update #085: kolom MASTER BARANG DIHAPUS — baris ter-link otomatis
+ *   ke master barang via ID PART (bila cocok dengan kode master; link
+ *   terlihat di modul Pembelian → Detail ROP). Kolom SUPPLIER DIKEMBALIKAN
+ *   (pernah dihapus #066; data lama tetap tersimpan) — dropdown per baris. ===
  * - Bawah tabel: Note (catatan) di kiri + blok tanda tangan 4 kolom
  *   (DIBUAT / DIPERIKSA / DIKETAHUI / DISETUJUI).
  * - Legenda distribusi salinan: PUTIH = PURCHASING, KUNING = PRODUKSI,
  *   MERAH = ENGINEERING.
  *
- * Workflow (update ASAHI #003 — tanpa persetujuan; #066): form diisi →
- * tombol "Terbitkan ROP" (dokumen dibuat lalu LANGSUNG difinalisasi,
- * status DIBUAT; bila finalisasi gagal — mis. hak akses — dokumen tetap
- * tersimpan sebagai DRAFT). DRAFT juga bisa difinalisasi manual lewat
- * tombol "Buat ROP". Hanya DRAFT yang bisa diedit. Hapus/Batalkan = hard
- * delete dengan alasan (jejak di modul Histori). Status TIDAK ditampilkan
- * di form.
+ * Workflow (update #085): form diisi → "Simpan Draft" (DRAFT) atau
+ * "Terbitkan ROP" (dibuat lalu langsung diterbitkan → status PROSES;
+ * bila terbitkan gagal — mis. hak akses — dokumen tetap tersimpan
+ * DRAFT). Tombol "Buat ROP" pada DRAFT juga menerbitkan ke PROSES.
+ * PROSES MASIH BISA DIEDIT oleh semua user modul Produksi — tiap simpan
+ * edit menaikkan revisi dokumen ("ROP ASI/2026/001 Rev.1" → "Rev.2",
+ * nomor dasar tetap; belum pernah diedit = tanpa Rev). ROP otomatis
+ * SELESAI saat SEMUA item dibelanjakan PO aktif (non-BATAL, termasuk
+ * draft) atau stok gudang mencukupi — lalu terkunci (read-only).
+ * ROP lama DIBUAT (pra-#085) dianggap SELESAI (terkunci).
+ * Hapus/Batalkan = hard delete dengan alasan (jejak di modul Histori).
  */
 
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
@@ -36,12 +43,9 @@ import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 // === Update #066 — KETERANGAN ORDER/STOK kini CHECKBOX per baris item. ===
 import { Checkbox } from '@/components/ui/checkbox';
-// Update #037 — quick add barang master langsung di baris part (kombinasi picker
-// master + quick add; stok gudang kelihatan akurat untuk stok opname).
-import { QuickAddBarangButton } from '@/components/erp/quick-add';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import { Loader2, Plus, Trash2, Printer, CheckCircle, AlertTriangle, Upload, FileDown } from 'lucide-react';
+import { Loader2, Plus, Trash2, Printer, CheckCircle, AlertTriangle, Upload, FileDown, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
 // === Update #076 — import item form ROP dari Excel (parse server-side). ===
@@ -55,14 +59,15 @@ import { useFormDraft, draftKey } from '@/hooks/use-form-draft';
 import { DraftIndicator } from '@/components/erp/draft-indicator';
 import { FormTabShell } from '@/components/erp/form-tab-shell';
 import { HardDeleteCancelDialog } from '@/components/erp/hard-delete-cancel-dialog';
-import type { RequestOrderPart, RequestOrderPartCreate, RequestOrderPartItemCreate, RequestOrderPartOptionsResponse, RequestOrderPartStatus, RequestOrderPartUpdate, RopBarangOption, RopSalesOrderOption } from '@/types/api';
+import type { RequestOrderPart, RequestOrderPartCreate, RequestOrderPartItemCreate, RequestOrderPartOptionsResponse, RequestOrderPartStatus, RequestOrderPartUpdate, RopSalesOrderOption, SupplierDropdown } from '@/types/api';
 
 // ─── Konstanta ───────────────────────────────────────────────────────────────
 
 /** Kode permission RBAC (registry backend — modul produksi).
  * CATATAN #003: `approve` = hak finalisasi lewat tombol "Buat ROP"
  * (endpoint POST /buat — dipetakan ke permission approve di access_registry).
- * Update #066: hak yang sama dipakai auto-finalisasi "Terbitkan ROP". */
+ * Update #066: hak yang sama dipakai auto-finalisasi "Terbitkan ROP".
+ * Update #085: finalisasi kini berarti diterbitkan ke status PROSES. */
 const PERM = {
   create: 'production.request_order_part.create',
   edit: 'production.request_order_part.edit',
@@ -87,17 +92,21 @@ const EMPTY_SIGNATURES: SignatureState = { dibuatOleh: '', diperiksaOleh: '', di
 
 interface RopItemDraft {
   key: string;
-  /** Update #037 — link opsional ke master barang ('' = tanpa link; stok
-   *  dianggap 0 → seluruh qty dibelanjakan saat jadi PO). */
-  barangId: string;
   idPart: string;
   description: string;
   material: string;
   qty: string;
   /** Update #003: QS bertipe data seperti ID PART — kode (bisa alfanumerik). */
   qs: string;
-  /* === Update #066 — kolom SUPPLIER dihapus dari tabel item; payload baru
-     tidak lagi mengirim supplierId (data lama tetap tersimpan di database). === */
+  /** === Update #085 — kolom SUPPLIER DIKEMBALIKAN (dropdown per baris;
+   *  pernah dihapus #066, data lama tetap tersimpan di database). === */
+  supplierId: string;
+  /** Nama supplier tampilan read-only (dari detail tersimpan — dipakai bila
+   *  supplier sudah NONAKTIF sehingga tidak ada di daftar opsi). */
+  supplierNama?: string;
+  /** === Update #085 — kolom MASTER BARANG dihapus: link master kini
+   *  otomatis via ID PART di backend (tidak dikirim form; barangId lama
+   *  dari draft pra-#085 diabaikan). === */
   /** === Update #066 — KETERANGAN ORDER & STOK kini CHECKBOX: true = '✓'
    *  tercetak di dokumen, false = kosong. Baris LAMA yang sudah berteks
    *  (string — data sebelum #066) tetap ditampilkan apa adanya, sehingga
@@ -112,20 +121,20 @@ function newRowKey() {
 }
 
 function emptyItem(): RopItemDraft {
-  // === Update #066 — keterangan baru berupa checkbox (false = belum dicentang); kolom supplier dihapus. ===
-  return { key: newRowKey(), barangId: '', idPart: '', description: '', material: '', qty: '', qs: '', keteranganOrder: false, keteranganStok: false };
+  // === Update #085 — supplier per baris dikembalikan; tanpa picker master. ===
+  return { key: newRowKey(), idPart: '', description: '', material: '', qty: '', qs: '', supplierId: '', keteranganOrder: false, keteranganStok: false };
 }
 
 /** === Update #066 — konversi nilai KETERANGAN (union string|boolean) ke
- *  teks payload: boolean true → '✓' (tercetak di dokumen), false → null;
- *  string lama (baris berteks sebelum #066) dikirim apa adanya. === */
+ * teks payload: boolean true → '✓' (tercetak di dokumen), false → null;
+ * string lama (baris berteks sebelum #066) dikirim apa adanya. === */
 function keteranganToPayload(v: string | boolean): string | null {
   if (typeof v === 'boolean') return v ? '\u2713' : null;
   return v.trim() || null;
 }
 
 /** === Update #066 — bandingkan nilai keterangan lokal (string|boolean)
- *  dengan nilai tersimpan di backend (string|null) untuk diff edit. === */
+ * dengan nilai tersimpan di backend (string|null) untuk diff edit. === */
 function keteranganEquals(saved: string | null | undefined, local: string | boolean): boolean {
   const a = (saved || '').trim();
   const b = typeof local === 'boolean' ? (local ? '\u2713' : '') : local.trim();
@@ -146,10 +155,20 @@ interface RopDraftData {
 // ─── Badge status ROP (dipakai halaman LIST; form tidak menampilkan status) ──
 
 export function RopStatusBadge({ status }: { status: RequestOrderPartStatus }) {
-  if (status === 'DIBUAT') {
-    return <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700">Dibuat</span>;
+  // === Update #085 — DRAFT / PROSES / SELESAI; DIBUAT (legacy) tampil
+  // "Selesai" (dianggap selesai tanpa migrasi data). ===
+  if (status === 'PROSES') {
+    return <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-700">Proses</span>;
+  }
+  if (status === 'SELESAI' || status === 'DIBUAT') {
+    return <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700">Selesai</span>;
   }
   return <span className="inline-flex items-center rounded-full border border-gray-200 bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-600">Draft</span>;
+}
+
+/** === Update #085 — nomor tampilan dengan revisi ("... Rev.N"). === */
+function formatRopNo(noRop: string, rev?: number): string {
+  return rev && rev > 0 ? `${noRop} Rev.${rev}` : noRop;
 }
 
 /** Legenda distribusi salinan warna (form + konsisten dengan template cetak). */
@@ -176,10 +195,9 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
 
   // ── Dropdown referensi ──
   const [salesOrderOptions, setSalesOrderOptions] = useState<RopSalesOrderOption[]>([]);
-  // === Update #066 — state dropdown supplier DIHAPUS: kolom SUPPLIER tidak
-  // lagi ada di tabel item (data lama tetap tersimpan di database). ===
-  // Update #037 — barang master untuk picker per baris (stok ikut terkirim).
-  const [barangOptions, setBarangOptions] = useState<RopBarangOption[]>([]);
+  // === Update #085 — dropdown supplier DIKEMBALIKAN (kolom SUPPLIER per
+  //     baris item aktif lagi; #066 pernah menghapusnya). ===
+  const [supplierOptions, setSupplierOptions] = useState<SupplierDropdown[]>([]);
   const [dropdownsLoading, setDropdownsLoading] = useState(true);
 
   // ── State form ──
@@ -203,20 +221,13 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
   const [cancelOpen, setCancelOpen] = useState(false);
   const [canceling, setCanceling] = useState(false);
 
-  /** Mode view, ATAU dokumen sudah DIBUAT/final (terkunci, read-only). */
-  const readOnly = mode === 'view' || (!!detail && detail.status !== 'DRAFT');
+  /** === Update #085 — terkunci hanya bila SELESAI (atau legacy DIBUAT).
+   * DRAFT dan PROSES tetap bisa diedit (tiap edit PROSES menaikkan rev). === */
+  const isLockedStatus = (s?: RequestOrderPartStatus) => s === 'SELESAI' || s === 'DIBUAT';
+  const readOnly = mode === 'view' || (!!detail && isLockedStatus(detail.status));
+  const isProses = !!detail && detail.status === 'PROSES';
 
-  const title = mode === 'create' ? 'ROP Baru' : detail?.noRop || 'Request Order Part';
-
-  // Update #037 — merge (bukan replace) supaya barang dari detail ROP
-  // (termasuk NONAKTIF / di luar limit opsi) tidak hilang saat keduanya
-  // selesai dimuat dengan urutan apa pun.
-  const mergeBarangOptions = useCallback((incoming: RopBarangOption[]) => {
-    setBarangOptions((prev) => {
-      const ids = new Set(prev.map((b) => b.id));
-      return [...prev, ...incoming.filter((b) => !ids.has(b.id))];
-    });
-  }, []);
+  const title = mode === 'create' ? 'ROP Baru' : formatRopNo(detail?.noRop || 'Request Order Part', detail?.rev);
 
   // ── Muat dropdown SO + supplier ──
   // Update #018: keduanya digabung di satu endpoint khusus produksi
@@ -234,10 +245,9 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
         if (cancelled) return;
         // Backend sudah menyeragamkan SO tanpa DIBATALKAN & supplier AKTIF.
         setSalesOrderOptions(res.salesOrders.filter((so) => so.status !== 'DIBATALKAN'));
-        // === Update #066 — res.suppliers tidak lagi disimpan (kolom
-        //     SUPPLIER dihapus dari tabel item). ===
-        // Update #037 — barang master AKTIF (stok gudang akurat per baris).
-        mergeBarangOptions(res.barangs || []);
+        // === Update #085 — supplier aktif dimuat lagi untuk dropdown per
+        //     baris item (kolom SUPPLIER dikembalikan). ===
+        setSupplierOptions(res.suppliers || []);
       } catch {
         /* non-critical */
       } finally {
@@ -278,8 +288,6 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
             .sort((a, b) => a.no - b.no)
             .map((it) => ({
               key: newRowKey(),
-              // Update #037 — link master barang di-pulihkan saat memuat detail.
-              barangId: it.barangId || '',
               idPart: it.idPart || '',
               description: it.description || '',
               material: it.material || '',
@@ -287,17 +295,16 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
               // normalisasi ke number. QS kini kode teks (update #003).
               qty: it.qty != null && it.qty !== '' ? String(Number(it.qty)) : '',
               qs: it.qs || '',
-              // === Update #066 — supplierId tidak dimuat (kolom dihapus;
-              //     data lama tetap tersimpan di database). Keterangan:
-              //     teks lama tetap tampil apa adanya; null/kosong → false
-              //     (checkbox belum dicentang). ===
+              // === Update #085 — supplier per baris dimuat kembali
+              //     (nested supplier utk tampilan bila NONAKTIF). ===
+              supplierId: it.supplierId || '',
+              supplierNama: it.supplier?.nama || '',
+              // === Update #066 — keterangan: teks lama tetap tampil apa
+              //     adanya; null/kosong → false (checkbox belum dicentang). ===
               keteranganOrder: it.keteranganOrder || false,
               keteranganStok: it.keteranganStok || false
             }))
         );
-        // Update #037 — info barang nested dari detail (termasuk NONAKTIF /
-        // di luar limit opsi) di-merge agar badge stok view-mode akurat.
-        mergeBarangOptions((res.items || []).filter((it) => it.barang).map((it) => ({ id: it.barang!.id, kode: it.barang!.kode, nama: it.barang!.nama, stok: Number(it.barang!.stok) || 0, satuanId: null, hargaPokok: '0' })));
       } catch (err) {
         if (!cancelled) setLoadError(err instanceof ApiError ? err.detail : 'Gagal memuat data ROP');
       } finally {
@@ -328,7 +335,17 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
     setFormCatatan(d.catatan || '');
     setSignatures({ ...EMPTY_SIGNATURES, ...(d.signatures || {}) });
     if (Array.isArray(d.items) && d.items.length > 0) {
-      setItems(d.items.map((it) => ({ ...it, key: newRowKey() })));
+      // === Update #085 — draft lama (pra-#085) punya barangId tanpa
+      // supplierId: normalisasi ke bentuk baru (barangId diabaikan). ===
+      setItems(
+        d.items.map((it) => ({
+          ...it,
+          key: newRowKey(),
+          supplierId: it.supplierId || '',
+          keteranganOrder: it.keteranganOrder ?? false,
+          keteranganStok: it.keteranganStok ?? false
+        }))
+      );
     }
     toast.info('Draft isian dipulihkan', { description: 'Isian terakhir form Request Order Part dimuat kembali otomatis.' });
   }, []);
@@ -401,33 +418,9 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
     [salesOrderOptions]
   );
 
-  // === Update #066 — memo dropdown supplier dihapus (kolom SUPPLIER
-  //     tidak lagi ada di tabel item). ===
-
-  // Update #037 — opsi picker barang master per baris: label = kode (selaras
-  // ID PART), subtitle = nama + stok gudang (akurat untuk stok opname).
-  const barangDropdownOptions = useMemo(() => barangOptions.map((b) => ({ id: b.id, label: b.kode, subtitle: `Stok ${b.stok} — ${b.nama}` })), [barangOptions]);
-
-  // Update #037 — pilih barang master: auto-fill ID PART (kode) + DESCRIPTION
-  // (nama — hanya bila masih kosong supaya ketikan Engineering tidak tertimpa).
-  const applyBarangToItem = useCallback(
-    (idx: number, barangId: string) => {
-      const found = barangOptions.find((b) => b.id === barangId);
-      setItems((prev) =>
-        prev.map((it, i) =>
-          i === idx
-            ? {
-                ...it,
-                barangId,
-                idPart: found ? found.kode : it.idPart,
-                description: found && !it.description.trim() ? found.nama : it.description
-              }
-            : it
-        )
-      );
-    },
-    [barangOptions]
-  );
+  // === Update #085 — opsi dropdown supplier per baris item (dikembalikan):
+  // label = nama, subtitle = kode. ===
+  const supplierDropdownOptions = useMemo(() => supplierOptions.map((s) => ({ id: s.id, label: s.nama, subtitle: s.kode || undefined })), [supplierOptions]);
 
   // ── Manipulasi baris item ──
   const updateItem = useCallback((idx: number, patch: Partial<RopItemDraft>) => {
@@ -455,12 +448,12 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
           ...prev,
           ...result.rows.map((r) => ({
             key: newRowKey(),
-            barangId: '',
             idPart: r.idPart,
             description: r.description,
             material: r.material || '',
             qty: String(r.qty ?? ''),
             qs: '',
+            supplierId: '',
             keteranganOrder: false,
             keteranganStok: false
           }))
@@ -487,6 +480,8 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
   }, []);
 
   // ── Bangun payload items (no urut otomatis, qty number, qs teks) ──
+  // === Update #085 — supplierId DIKIRIM lagi per baris; barangId TIDAK
+  //     dikirim (auto-link via ID PART dikerjakan backend). ===
   const buildItemsPayload = useCallback((): RequestOrderPartItemCreate[] | null => {
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
@@ -497,16 +492,14 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
     }
     return items.map((it, idx) => ({
       no: idx + 1,
-      // Update #037 — link master barang (null bila part belum di master).
-      barangId: it.barangId || null,
       idPart: it.idPart.trim(),
       description: it.description.trim(),
       material: it.material.trim() || null,
       qty: Number(it.qty) || 0,
       // Update #003: QS = kode (tipe seperti ID PART), teks bebas.
       qs: it.qs.trim() || null,
-      // === Update #066 — supplierId TIDAK dikirim (kolom SUPPLIER dihapus
-      //     dari tabel; data lama tetap tersimpan di database). ===
+      // === Update #085 — supplier per baris dikirim kembali. ===
+      supplierId: it.supplierId || null,
       // === Update #066 — keterangan checkbox: true → '✓' tercetak; baris
       //     lama berteks tetap dikirim apa adanya. ===
       keteranganOrder: keteranganToPayload(it.keteranganOrder),
@@ -514,7 +507,60 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
     }));
   }, [items]);
 
-  // ── Submit: Terbitkan ROP (create + finalisasi otomatis — Update #066) ──
+  // ── Submit: Simpan Draft (create TANPA finalisasi — Update #085) ──
+  const handleSubmitDraft = async () => {
+    if (!formTanggal || !formProjectName.trim()) {
+      toast.error('Tanggal dan Project Name wajib diisi');
+      return;
+    }
+    if (!formSalesOrderId) {
+      toast.error('Pilih Sales Order terlebih dahulu (Customer ditarik otomatis dari SO)');
+      return;
+    }
+    const itemsPayload = buildItemsPayload();
+    if (!itemsPayload) return;
+    if (itemsPayload.length === 0) {
+      toast.error('Tambahkan minimal satu baris item part');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const payload: RequestOrderPartCreate = {
+        tanggal: formTanggal,
+        projectName: formProjectName.trim(),
+        model: formModel.trim() || null,
+        salesOrderId: formSalesOrderId,
+        catatan: formCatatan.trim() || null,
+        dibuatOleh: signatures.dibuatOleh.trim() || null,
+        diperiksaOleh: signatures.diperiksaOleh.trim() || null,
+        diketahuiOleh: signatures.diketahuiOleh.trim() || null,
+        disetujuiOleh: signatures.disetujuiOleh.trim() || null,
+        items: itemsPayload
+      };
+      const res = await api.post<RequestOrderPart>('/produksi/request-order-part', payload);
+      draft.clearDraft();
+      skipNextSaveRef.current = true;
+      refreshListTab('production', 'request-order-part');
+      toast.success('ROP tersimpan sebagai DRAFT', {
+        description: `${res.noRop} tersimpan. Tekan tombol "Buat ROP" untuk menerbitkannya (status Proses).`
+      });
+      // Pindah ke mode edit pada tab yang sama (tab create diganti).
+      openFormTab({
+        title: res.noRop,
+        module: 'production',
+        subPage: 'request-order-part',
+        formKey: 'rop-edit',
+        formProps: { ropId: res.id },
+        replaceCurrent: true
+      });
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.detail : 'Gagal menyimpan ROP');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // ── Submit: Terbitkan ROP (create + terbitkan → PROSES — #066; #085) ──
   const handleSubmitCreate = async () => {
     if (!formTanggal || !formProjectName.trim()) {
       toast.error('Tanggal dan Project Name wajib diisi');
@@ -547,30 +593,36 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
       const res = await api.post<RequestOrderPart>('/produksi/request-order-part', payload);
       draft.clearDraft();
       skipNextSaveRef.current = true;
-      // === Update #066 — "Terbitkan ROP": setelah dokumen dibuat, LANGSUNG
-      // difinalisasi (DIBUAT) lewat endpoint yang sama dengan tombol
-      // "Buat ROP" (POST /produksi/request-order-part/{id}/buat). Bila
-      // finalisasi gagal (mis. hak akses), dokumen TETAP tersimpan sebagai
-      // DRAFT — tidak di-rollback; daftar tetap di-refresh. ===
+      // === Update #066/#085 — "Terbitkan ROP": setelah dokumen dibuat,
+      // LANGSUNG diterbitkan (POST /buat → status PROSES — bukan final;
+      // dokumen masih bisa diedit, rev naik tiap simpan). Bila terbitkan
+      // gagal (mis. hak akses), dokumen TETAP tersimpan sebagai DRAFT —
+      // tidak di-rollback; daftar tetap di-refresh. ===
       let final: RequestOrderPart | null = null;
-      let gagalFinalisasi: string | null = null;
+      let gagalTerbit: string | null = null;
       try {
         final = await api.post<RequestOrderPart>(`/produksi/request-order-part/${res.id}/buat`);
       } catch (err) {
-        gagalFinalisasi = err instanceof ApiError ? err.detail : 'kesalahan tak diketahui';
+        gagalTerbit = err instanceof ApiError ? err.detail : 'kesalahan tak diketahui';
       }
       refreshListTab('production', 'request-order-part');
       if (final) {
-        toast.success('ROP berhasil diterbitkan', { description: `${final.noRop} kini dokumen final (DIBUAT) — terkunci (read-only).` });
+        if (final.status === 'SELESAI') {
+          toast.success('ROP diterbitkan & langsung SELESAI', { description: `${formatRopNo(final.noRop, final.rev)} — semua item sudah dibelanjakan PO / tertutup stok gudang.` });
+        } else {
+          toast.success('ROP berhasil diterbitkan (PROSES)', {
+            description: `${formatRopNo(final.noRop, final.rev)} kini berstatus Proses — bisa diedit; otomatis Selesai saat semua item dibelanjakan PO.`
+          });
+        }
       } else {
         toast.warning('ROP tersimpan sebagai DRAFT', {
-          description: `Dokumen ${res.noRop} berhasil dibuat, tetapi finalisasi gagal (${gagalFinalisasi || 'kesalahan tak diketahui'}). Buka dokumen lalu tekan tombol "Buat ROP" untuk menyelesaikannya.`,
+          description: `Dokumen ${res.noRop} berhasil dibuat, tetapi penerbitan gagal (${gagalTerbit || 'kesalahan tak diketahui'}). Buka dokumen lalu tekan tombol "Buat ROP" untuk menerbitkannya.`,
           duration: 9000
         });
       }
       // Pindah ke mode edit pada tab yang sama (tab create diganti).
       openFormTab({
-        title: (final || res).noRop,
+        title: formatRopNo((final || res).noRop, (final || res).rev),
         module: 'production',
         subPage: 'request-order-part',
         formKey: 'rop-edit',
@@ -614,9 +666,17 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
       origItems.length !== items.length ||
       origItems.some((o, i) => {
         const it = items[i];
-        return (o.barangId || '') !== it.barangId || o.idPart !== it.idPart.trim() || o.description !== it.description.trim() || (o.material || '') !== it.material.trim() || Number(o.qty) !== (Number(it.qty) || 0) || (o.qs || '') !== it.qs.trim() || !keteranganEquals(o.keteranganOrder, it.keteranganOrder) || !keteranganEquals(o.keteranganStok, it.keteranganStok);
-        // === Update #066 — perbandingan supplierId dihapus dari diff (kolom
-        //     SUPPLIER tidak lagi ada di form; data lama tidak tersentuh). ===
+        return (
+          o.idPart !== it.idPart.trim() ||
+          o.description !== it.description.trim() ||
+          (o.material || '') !== it.material.trim() ||
+          Number(o.qty) !== (Number(it.qty) || 0) ||
+          (o.qs || '') !== it.qs.trim() ||
+          // === Update #085 — supplier per baris ikut di-diff. ===
+          (o.supplierId || '') !== (it.supplierId || '') ||
+          !keteranganEquals(o.keteranganOrder, it.keteranganOrder) ||
+          !keteranganEquals(o.keteranganStok, it.keteranganStok)
+        );
       });
     if (itemsChanged) {
       const itemsPayload = buildItemsPayload();
@@ -635,7 +695,14 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
       setDetail(res);
       setFormTanggal(res.tanggal ? res.tanggal.slice(0, 10) : formTanggal);
       refreshListTab('production', 'request-order-part');
-      toast.success('Perubahan ROP berhasil disimpan', { description: res.noRop });
+      // === Update #085 — konfirmasi menampilkan revisi bila status PROSES. ===
+      if (res.status === 'PROSES') {
+        toast.success('Perubahan ROP berhasil disimpan', {
+          description: `${formatRopNo(res.noRop, res.rev)} — revisi ${res.rev} (nomor dasar tetap).`
+        });
+      } else {
+        toast.success('Perubahan ROP berhasil disimpan', { description: res.noRop });
+      }
     } catch (err) {
       toast.error(err instanceof ApiError ? err.detail : 'Gagal memperbarui ROP');
     } finally {
@@ -643,7 +710,7 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
     }
   };
 
-  // ── Buat ROP (finalisasi DRAFT → DIBUAT — update #003, pengganti Setujui) ──
+  // ── Buat ROP (terbitkan DRAFT → PROSES — #085, pengganti finalisasi) ──
   const handleBuat = async () => {
     if (!ropId) return;
     setMembuat(true);
@@ -651,10 +718,16 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
       const res = await api.post<RequestOrderPart>(`/produksi/request-order-part/${ropId}/buat`);
       setDetail(res);
       refreshListTab('production', 'request-order-part');
-      toast.success('ROP berhasil dibuat', { description: `${res.noRop} kini dokumen final — terkunci (read-only).` });
+      if (res.status === 'SELESAI') {
+        toast.success('ROP diterbitkan & langsung SELESAI', { description: `${formatRopNo(res.noRop, res.rev)} — semua item sudah dibelanjakan PO / tertutup stok gudang.` });
+      } else {
+        toast.success('ROP berhasil diterbitkan (PROSES)', {
+          description: `${formatRopNo(res.noRop, res.rev)} — bisa diedit; otomatis Selesai saat semua item dibelanjakan PO.`
+        });
+      }
       setBuatOpen(false);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.detail : 'Gagal membuat (finalisasi) ROP');
+      toast.error(err instanceof ApiError ? err.detail : 'Gagal menerbitkan ROP');
     } finally {
       setMembuat(false);
     }
@@ -681,7 +754,7 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
   const handlePrint = () => {
     if (!ropId) return;
     openFormTab({
-      title: `Cetak ${detail?.noRop || 'ROP'}`,
+      title: `Cetak ${formatRopNo(detail?.noRop || 'ROP', detail?.rev)}`,
       module: 'production',
       subPage: 'request-order-part',
       formKey: 'rop-cetak',
@@ -710,7 +783,9 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
     );
   }
 
-  const tableColCount = readOnly ? 9 : 10; // NO + MASTER + 5 kolom flat + KETERANGAN(2) [+ aksi] — Update #066: tanpa SUPPLIER
+  // === Update #085 — tanpa kolom MASTER BARANG: NO + ID PART + DESC +
+  // MATERIAL + QTY + QS + SUPPLIER + KETERANGAN(2) [+ aksi]. ===
+  const tableColCount = readOnly ? 8 : 9;
 
   return (
     <FormTabShell title={title}>
@@ -736,11 +811,28 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                 <div className="flex flex-wrap items-center gap-3">
                   <h3 className="text-lg font-bold uppercase tracking-tight">Request Order Part</h3>
                 </div>
-                {detail?.noRop ? <p className="mt-1 font-mono text-sm font-medium text-muted-foreground">{detail.noRop}</p> : <p className="mt-1 text-xs text-muted-foreground">Nomor dokumen (mis. ROP ASI/2026/001) dibuat otomatis oleh sistem setelah disimpan.</p>}
+                {detail?.noRop ? <p className="mt-1 font-mono text-sm font-medium text-muted-foreground">{formatRopNo(detail.noRop, detail.rev)}</p> : <p className="mt-1 text-xs text-muted-foreground">Nomor dokumen (mis. ROP ASI/2026/001) dibuat otomatis oleh sistem setelah disimpan.</p>}
                 {detail?.creator?.namaLengkap && <p className="mt-0.5 text-xs text-muted-foreground">Dibuat oleh akun: {detail.creator.namaLengkap}</p>}
+                {/* === Update #085 — progres belanja untuk dokumen terbit
+                    (PROSES/SELESAI/DIBUAT): "x/y item dibelanjakan PO". === */}
+                {detail && (detail.status === 'PROSES' || detail.status === 'SELESAI' || detail.status === 'DIBUAT') && (
+                  <p className="mt-2 inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs">
+                    <RopStatusBadge status={detail.status} />
+                    <span className="tabular-nums">
+                      {detail.itemDibelanjakan ?? 0}/{detail.totalItem ?? detail.items?.length ?? 0} item dibelanjakan PO
+                    </span>
+                    <span className="text-muted-foreground">· otomatis Selesai saat lengkap</span>
+                  </p>
+                )}
                 {mode === 'edit' && readOnly && detail && (
                   <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-700">
-                    Dokumen sudah <strong>DIBUAT</strong> (final) — hanya dapat dilihat dan dicetak. Perubahan hanya untuk dokumen yang belum dibuat.
+                    Dokumen sudah <strong>SELESAI</strong> (semua item dibelanjakan PO / dokumen final lama) — hanya dapat dilihat dan dicetak.
+                  </p>
+                )}
+                {/* === Update #085 — catatan edit saat PROSES: revisi naik. === */}
+                {mode === 'edit' && isProses && (
+                  <p className="mt-2 rounded-md border border-blue-100 bg-blue-50 px-3 py-1.5 text-xs text-blue-700">
+                    Status <strong>PROSES</strong> — dokumen boleh diedit oleh semua pengguna modul Produksi. Setiap simpan edit menaikkan nomor revisi ({formatRopNo(detail?.noRop || '', (detail?.rev || 0) + 1)}), nomor dasar tetap.
                   </p>
                 )}
               </div>
@@ -800,9 +892,10 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
               </div>
             </div>
 
-            {/* ── Tabel item (update #003; #066): NO s.d. QS sejajar satu baris;
-                KETERANGAN = header grup dua sub-kolom CHECKBOX ORDER & STOK;
-                kolom SUPPLIER dihapus (#066 — data lama tetap tersimpan) ── */}
+            {/* ── Tabel item (update #003; #066; #085): NO s.d. SUPPLIER sejajar
+                satu baris; KETERANGAN = header grup dua sub-kolom CHECKBOX
+                ORDER & STOK; kolom MASTER BARANG DIHAPUS (auto-link via ID
+                PART oleh backend); kolom SUPPLIER DIKEMBALIKAN ── */}
             <div className="space-y-2">
               <div className="overflow-x-auto rounded-md border">
                 <Table>
@@ -810,11 +903,6 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                     <TableRow>
                       <TableHead rowSpan={2} className="w-12 text-center align-middle">
                         NO
-                      </TableHead>
-                      {/* Update #037 — picker master barang per baris: stok gudang
-                          akurat + quick add bila part belum ada di master. */}
-                      <TableHead rowSpan={2} className="min-w-[190px] whitespace-nowrap">
-                        MASTER BARANG
                       </TableHead>
                       <TableHead rowSpan={2} className="min-w-[110px] whitespace-nowrap">
                         ID PART
@@ -831,9 +919,11 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                       <TableHead rowSpan={2} className="min-w-[90px]">
                         QS
                       </TableHead>
-                      {/* === Update #066 — kolom SUPPLIER DIHAPUS dari tabel item
-                          (data lama tetap tersimpan di database; payload baru
-                          tidak lagi mengirim supplierId). === */}
+                      {/* === Update #085 — kolom SUPPLIER dikembalikan
+                          (dropdown per baris; pernah dihapus #066). === */}
+                      <TableHead rowSpan={2} className="min-w-[170px] whitespace-nowrap">
+                        SUPPLIER
+                      </TableHead>
                       <TableHead colSpan={2} className="bg-slate-100 text-center text-[11px] font-semibold uppercase tracking-widest">
                         KETERANGAN
                       </TableHead>
@@ -861,34 +951,6 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                     {items.map((it, idx) => (
                       <TableRow key={it.key}>
                         <TableCell className="text-center align-top font-medium tabular-nums">{idx + 1}</TableCell>
-                        {/* Update #037 — MASTER BARANG: picker + quick add + stok.
-                            Pilih master → ID PART terisi kode & stok gudang akurat
-                            (gampang saat stok opname); tanpa link = stok 0. */}
-                        <TableCell className="align-top">
-                          {readOnly ? (
-                            it.barangId ? (
-                              <div className="space-y-0.5">
-                                <span className="block font-mono text-xs">{barangOptions.find((b) => b.id === it.barangId)?.kode || it.idPart}</span>
-                                <span className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${(barangOptions.find((b) => b.id === it.barangId)?.stok ?? 0) > 0 ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-700'}`}>Stok: {barangOptions.find((b) => b.id === it.barangId)?.stok ?? 0}</span>
-                              </div>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            )
-                          ) : (
-                            <div className="flex items-center gap-1">
-                              <SearchableDropdown className="min-w-0 flex-1 text-left" value={it.barangId} onValueChange={(v) => applyBarangToItem(idx, v)} options={barangDropdownOptions} allOption={{ id: '', label: 'Belum di master' }} placeholder="Pilih / cari barang..." searchPlaceholder="Cari kode / nama barang..." loading={dropdownsLoading} compact />
-                              <QuickAddBarangButton
-                                compact
-                                onCreated={(b) => {
-                                  const drop: RopBarangOption = { id: b.id, kode: b.kode, nama: b.nama, stok: Number(b.stok) || 0, satuanId: b.satuanId || null, hargaPokok: String(Number(b.hargaPokok) || 0) };
-                                  setBarangOptions((prev) => (prev.some((row) => row.id === b.id) ? prev : [...prev, drop]));
-                                  applyBarangToItem(idx, b.id);
-                                }}
-                              />
-                            </div>
-                          )}
-                          {!readOnly && it.barangId && <span className={`mt-0.5 inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${(barangOptions.find((b) => b.id === it.barangId)?.stok ?? 0) > 0 ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-red-200 bg-red-50 text-red-700'}`}>Stok: {barangOptions.find((b) => b.id === it.barangId)?.stok ?? 0}</span>}
-                        </TableCell>
                         <TableCell className="align-top">{readOnly ? <span className="font-mono text-xs">{it.idPart || '-'}</span> : <Input value={it.idPart} onChange={(e) => updateItem(idx, { idPart: e.target.value })} placeholder="ID part" className="h-9 font-mono text-xs" aria-label={`ID PART baris ${idx + 1}`} />}</TableCell>
                         <TableCell className="align-top">{readOnly ? it.description || '-' : <Input value={it.description} onChange={(e) => updateItem(idx, { description: e.target.value })} placeholder="Deskripsi part" className="h-9" aria-label={`DESCRIPTION baris ${idx + 1}`} />}</TableCell>
                         <TableCell className="align-top">{readOnly ? it.material || '-' : <Input value={it.material} onChange={(e) => updateItem(idx, { material: e.target.value })} placeholder="Material" className="h-9" aria-label={`MATERIAL baris ${idx + 1}`} />}</TableCell>
@@ -897,8 +959,10 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                           {/* Update #003: QS bertipe data seperti ID PART — input teks. */}
                           {readOnly ? <span className="font-mono text-xs">{it.qs || '-'}</span> : <Input value={it.qs} onChange={(e) => updateItem(idx, { qs: e.target.value })} placeholder="Kode QS" maxLength={100} className="h-9 font-mono text-xs" aria-label={`QS baris ${idx + 1}`} />}
                         </TableCell>
-                        {/* === Update #066 — sel SUPPLIER dihapus dari tabel
-                            item; data lama tetap tersimpan di database. === */}
+                        {/* === Update #085 — SUPPLIER per baris (dikembalikan):
+                            dropdown supplier aktif; read-only menampilkan nama
+                            (nested detail dipakai bila supplier NONAKTIF). === */}
+                        <TableCell className="align-top">{readOnly ? <span className="text-xs">{supplierOptions.find((s) => s.id === it.supplierId)?.nama || it.supplierNama || '-'}</span> : <SearchableDropdown className="text-left" value={it.supplierId} onValueChange={(v) => updateItem(idx, { supplierId: v || '' })} options={supplierDropdownOptions} allOption={{ id: '', label: '—' }} placeholder="Pilih supplier..." searchPlaceholder="Cari nama / kode supplier..." loading={dropdownsLoading} compact />}</TableCell>
                         {/* ── KETERANGAN — dua sub-kolom CHECKBOX: ORDER & STOK
                             (Update #066: centang = '✓' tercetak di dokumen;
                             baris lama berteks tetap tampil apa adanya —
@@ -978,7 +1042,8 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                   />
                 </div>
               )}
-              <p className="text-xs text-muted-foreground">MASTER BARANG opsional — pilih dari master agar stok gudang terbaca akurat (ID PART terisi otomatis dari kode; klik ikon + untuk tambah barang baru ke master). · QTY = jumlah yang di-order · QS = kode stok/part (tipe seperti ID PART) · Keterangan ORDER/STOK = centang (✓ tercetak di dokumen; baris lama berteks tetap tampil apa adanya).</p>
+              {/* === Update #085 — penjelasan kolom tanpa master barang. === */}
+              <p className="text-xs text-muted-foreground">ID PART yang cocok dengan kode barang di master akan ter-link OTOMATIS (stok gudang terbaca di modul Pembelian → Detail ROP; barang baru bisa dibuat saat PO dibuat) · QTY = jumlah yang di-order · QS = kode stok/part (tipe seperti ID PART) · SUPPLIER = pemasok per baris (dipakai PIC Pembelian) · Keterangan ORDER/STOK = centang (✓ tercetak di dokumen; baris lama berteks tetap tampil apa adanya).</p>
             </div>
 
             {/* ── Bawah tabel: Note (kiri) + tanda tangan 4 kolom (kanan) ── */}
@@ -1005,9 +1070,10 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
             {/* ── Legenda distribusi salinan ── */}
             <ColorLegend />
 
-            {/* ── Bar aksi (update #003 — workflow baru tanpa persetujuan;
-                #066): create → Terbitkan ROP; DRAFT → Simpan Perubahan +
-                Buat ROP + Hapus; final (DIBUAT) → Cetak + Batalkan Dokumen ── */}
+            {/* ── Bar aksi (update #003; #066; #085): create → Simpan Draft +
+                Terbitkan ROP; DRAFT → Simpan Perubahan + Buat ROP + Hapus;
+                PROSES → Simpan Perubahan (rev naik) + Cetak + Batalkan
+                Dokumen; SELESAI → Cetak + Batalkan Dokumen ── */}
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
               {mode === 'create' && (
                 <div className="mr-auto">
@@ -1018,9 +1084,16 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                 Tutup
               </Button>
 
-              {/* === Update #066 — tombol pembuatan menjadi "Terbitkan ROP":
-                  dokumen dibuat lalu LANGSUNG difinalisasi (DIBUAT); bila
-                  finalisasi gagal (mis. hak akses), tersimpan sebagai DRAFT. === */}
+              {/* === Update #085 — "Simpan Draft" (tetap ada; create tanpa
+                  penerbitan → status DRAFT). === */}
+              {mode === 'create' && can(PERM.create) && (
+                <Button variant="outline" onClick={handleSubmitDraft} disabled={submitting} className="gap-2">
+                  {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Simpan Draft
+                </Button>
+              )}
+
+              {/* === Update #066/#085 — "Terbitkan ROP": dokumen dibuat lalu
+                  LANGSUNG diterbitkan → status PROSES (bukan final). === */}
               {mode === 'create' && can(PERM.create) && (
                 <Button onClick={handleSubmitCreate} disabled={submitting} className="gap-2 bg-emerald-600 text-white hover:bg-emerald-700">
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -1034,14 +1107,16 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                 </Button>
               )}
 
+              {/* === Update #085 — edit boleh saat DRAFT maupun PROSES (SELESAI
+                  terkunci); PROSES menaikkan rev tiap simpan. === */}
               {mode === 'edit' && !readOnly && can(PERM.edit) && (
                 <Button onClick={handleSubmitEdit} disabled={submitting} className="gap-2">
                   {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Simpan Perubahan
+                  {isProses ? `Simpan Perubahan (Rev.${(detail?.rev || 0) + 1})` : 'Simpan Perubahan'}
                 </Button>
               )}
 
-              {/* DRAFT → aksi Buat ROP (finalisasi) berdampingan dengan Hapus */}
+              {/* DRAFT → aksi Buat ROP (terbitkan → PROSES) berdampingan dengan Hapus */}
               {mode !== 'create' && !readOnly && detail?.status === 'DRAFT' && can(PERM.buat) && (
                 <Button onClick={() => setBuatOpen(true)} disabled={membuat || submitting} className="gap-2 bg-emerald-600 text-white hover:bg-emerald-700">
                   {membuat && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -1049,7 +1124,7 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                 </Button>
               )}
 
-              {/* DRAFT → Hapus (hard delete draft). Final → Batalkan Dokumen. */}
+              {/* DRAFT → Hapus (hard delete draft). Terbit → Batalkan Dokumen. */}
               {mode !== 'create' && can(PERM.cancel) && (
                 <Button variant="destructive" onClick={() => setCancelOpen(true)} disabled={canceling || membuat || submitting} className="gap-2">
                   <Trash2 className="h-4 w-4" /> {readOnly ? 'Batalkan Dokumen' : 'Hapus'}
@@ -1066,20 +1141,22 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
         </Card>
       )}
 
-      {/* ── Dialog konfirmasi Buat ROP (finalisasi — update #003) ── */}
+      {/* ── Dialog konfirmasi Buat ROP (terbitkan — #085) ── */}
       <AlertDialog open={buatOpen} onOpenChange={setBuatOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               <CheckCircle className="h-5 w-5 text-emerald-600" />
-              Buat dokumen ROP ini?
+              Terbitkan dokumen ROP ini?
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="text-left">
                 <span className="block">
-                  Dokumen <strong>{detail?.noRop}</strong> akan dibuat (final). Setelah dibuat, dokumen terkunci dan tidak dapat diedit lagi.
+                  Dokumen <strong>{detail?.noRop}</strong> akan diterbitkan (status <strong>PROSES</strong>) — masih bisa diedit, dan tiap simpan edit menaikkan nomor revisi.
                 </span>
-                <span className="mt-1 block text-muted-foreground">Pastikan seluruh item part dan blok tanda tangan sudah benar sebelum melanjutkan.</span>
+                <span className="mt-1 block text-muted-foreground">
+                  ROP otomatis menjadi <strong>SELESAI</strong> saat seluruh item sudah dibelanjakan PO aktif atau stok gudang mencukupi. Pastikan item part dan blok tanda tangan sudah benar sebelum melanjutkan.
+                </span>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1093,13 +1170,13 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                 void handleBuat();
               }}>
               {membuat && <Loader2 className="h-4 w-4 animate-spin" />}
-              Ya, Buat ROP
+              Ya, Terbitkan (Proses)
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* ── Dialog alasan penghapusan (hard delete) — DRAFT: "Hapus", final: "Batalkan" ── */}
+      {/* ── Dialog alasan penghapusan (hard delete) — DRAFT: "Hapus", terbit: "Batalkan" ── */}
       <HardDeleteCancelDialog open={cancelOpen} onOpenChange={setCancelOpen} title={readOnly ? 'Batalkan Dokumen ROP?' : 'Hapus ROP?'} formLabel={`ROP ${detail?.noRop || ''}`} submitting={canceling} onConfirm={handleCancelDoc} />
     </FormTabShell>
   );

@@ -396,9 +396,11 @@ const WIDGET_PERM = {
   pembelian: 'purchase.purchase_order.view'
 } as const;
 
-/** Badge status ROP untuk widget Produksi. */
+/** Badge status ROP untuk widget Produksi (update #085: DRAFT/PROSES/
+ * SELESAI — legacy DIBUAT dinormalisasi Selesai oleh backend). */
 function RopStatusBadge({ status }: { status: string }) {
-  if (status === 'DIBUAT') return <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 hover:bg-emerald-100 text-[10px]">Dibuat</Badge>;
+  if (status === 'SELESAI' || status === 'DIBUAT') return <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200 hover:bg-emerald-100 text-[10px]">Selesai</Badge>;
+  if (status === 'PROSES') return <Badge className="bg-amber-100 text-amber-700 border-amber-200 hover:bg-amber-100 text-[10px]">Proses</Badge>;
   return (
     <Badge variant="outline" className="text-[10px]">
       Draft
@@ -430,7 +432,9 @@ function ProduksiWidget({ data }: { data: DashboardSummaryResponse | null }) {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-3 gap-2 text-center">
+            {/* === Update #085 — ringkasan status: Draft / Proses / Selesai
+                (selesai termasuk dokumen lama DIBUAT). === */}
+            <div className="grid grid-cols-4 gap-2 text-center">
               <div className="rounded-md border bg-muted/30 p-2">
                 <p className="text-[10px] text-muted-foreground">Total ROP</p>
                 <p className="text-lg font-bold">{prod.totalRop}</p>
@@ -439,9 +443,13 @@ function ProduksiWidget({ data }: { data: DashboardSummaryResponse | null }) {
                 <p className="text-[10px] text-muted-foreground">Draft</p>
                 <p className="text-lg font-bold text-amber-700">{prod.draft}</p>
               </div>
+              <div className="rounded-md border bg-blue-50/60 p-2">
+                <p className="text-[10px] text-muted-foreground">Proses</p>
+                <p className="text-lg font-bold text-blue-700">{prod.proses}</p>
+              </div>
               <div className="rounded-md border bg-emerald-50/50 p-2">
-                <p className="text-[10px] text-muted-foreground">Dibuat (final)</p>
-                <p className="text-lg font-bold text-emerald-700">{prod.dibuat}</p>
+                <p className="text-[10px] text-muted-foreground">Selesai</p>
+                <p className="text-lg font-bold text-emerald-700">{prod.selesai}</p>
               </div>
             </div>
             <div className="flex items-center justify-between border-t pt-2 text-sm">
@@ -455,7 +463,7 @@ function ProduksiWidget({ data }: { data: DashboardSummaryResponse | null }) {
                 prod.terbaru.map((r) => (
                   <div key={r.id} className="flex items-center justify-between gap-2 text-sm">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-mono text-xs">{r.noRop}</p>
+                      <p className="truncate font-mono text-xs">{r.rev && r.rev > 0 ? `${r.noRop} Rev.${r.rev}` : r.noRop}</p>
                       <p className="truncate text-xs text-muted-foreground">
                         {r.projectName}
                         {r.model ? ` — ${r.model}` : ''}
