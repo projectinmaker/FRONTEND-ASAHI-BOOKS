@@ -386,7 +386,9 @@ function PenawaranDetailTable({ rows, setRows, barangOptions, satuanOptions, kat
                     <CurrencyInput className="h-8 text-right text-xs" value={row.harga} onValueChange={(v) => updateRow(row.id, 'harga', v)} />
                   </TableCell>
                   <TableCell>
-                    <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={1} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} />
+                    {/* === Update #093 — qty DESIMAL didukung (mis. 0.1);
+                        step="any" + min 0 (positivitas dicek saat submit). === */}
+                    <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={0} step="any" onChange={(e) => updateRow(row.id, 'qty', e.target.value)} />
                   </TableCell>
                   <TableCell>
                     {/* === Update #086 — diskon NOMINAL Rp (tanpa batas 0–100

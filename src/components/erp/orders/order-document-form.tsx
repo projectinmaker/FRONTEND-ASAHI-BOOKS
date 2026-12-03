@@ -722,6 +722,27 @@ export default function OrderDocumentForm({ kind, editId, subPage = 'pesanan', i
       setError('Setiap baris item bebas wajib memiliki nama item — isi kolom nama item atau kembalikan ke mode barang master.');
       return;
     }
+    // === Update #093 — qty DESIMAL (mis. 0.1) kini didukung di modul
+    //     Penjualan (SO). Validasi ringan frontend: setiap baris yang ikut
+    //     tersimpan wajib qty > 0; untuk SO juga maks. 3 angka di belakang
+    //     koma (paritas kolom Numeric(18,3) backend). PO (modul Pembelian)
+    //     masih bertipe bulat — penolakan pecahan tetap dari backend. ===
+    if (lines.some((line) => (line.barangId || (line.bebas && line.itemNama.trim())) && !(Number(line.qty) > 0))) {
+      pendingFocusRef.current = ['detail'];
+      setError('Qty setiap baris wajib lebih dari 0.');
+      return;
+    }
+    if (
+      isSales &&
+      lines.some((line) => {
+        const frac = (line.qty || '').toString().split('.')[1] || '';
+        return (line.barangId || (line.bebas && line.itemNama.trim())) && Number(line.qty) > 0 && frac.length > 3;
+      })
+    ) {
+      pendingFocusRef.current = ['detail'];
+      setError('Qty maksimal 3 angka di belakang koma (contoh: 0.125).');
+      return;
+    }
     // (Pelanggan saat penawaran dipilih dijaga lewat field terkunci di bawah +
     // validasi backend penawaran-pelanggan cocok — tidak perlu cek di sini.)
     // Update ASAHI #3: alamat pengiriman wajib dipilih SATU untuk PO.

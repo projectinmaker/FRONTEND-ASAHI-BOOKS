@@ -3,7 +3,6 @@
 import { SalesReturnSourceLines, useSalesReturnSource } from '@/components/erp/sales-return-source';
 import { salesReturnDetails, createSalesReturn, type ReturnQuantities } from '@/lib/return-documents';
 
-import { stockLineError } from '@/lib/delivery-receipt';
 import { StockOperationErrorDialog, useStockOperationError } from '@/components/erp/stock-operation-error-dialog';
 
 import OrderDocumentForm from '@/components/erp/orders/order-document-form';
@@ -360,7 +359,9 @@ function DetailTableWithPrice({ rows, setRows, barangOptions, hideDiskon = false
                     <CurrencyInput className="h-8 text-right text-xs" value={row.harga} onValueChange={(v) => updateRow(row.id, 'harga', v)} disabled={rowLocked(row)} />
                   </TableCell>
                   <TableCell>
-                    <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={1} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} disabled={rowLocked(row)} />
+                    {/* === Update #093 — qty DESIMAL didukung (mis. 0.1);
+                        step="any" + min 0 (positivitas dicek saat submit). === */}
+                    <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={0} step="any" onChange={(e) => updateRow(row.id, 'qty', e.target.value)} disabled={rowLocked(row)} />
                   </TableCell>
                   {!hideDiskon && (
                     <TableCell>
@@ -676,10 +677,11 @@ function DetailTableSimple({ rows, setRows, barangOptions, satuanOptions, onBara
                   </TableCell>
                   <TableCell>
                     {/* === Update #076 — PARSIAL ITEM: qty baris SO jadi EDITABLE
-                        (kirim sebagian dari sisa kirim; dibatasi 1..qtySisa —
+                        (kirim sebagian dari sisa kirim; dibatasi 0 < qty ≤ qtySisa —
+                        Update #093: DESIMAL didukung, mis. kirim 0.1 dari sisa 2;
                         over-delivery tetap divalidasi backend). Baris manual
                         seperti biasa; barang/satuan tetap terkunci mengikuti SO. === */}
-                    <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={1} step={1} max={row.salesOrderDetailId && typeof row.qtySisa === 'number' && row.qtySisa > 0 ? row.qtySisa : undefined} aria-invalid={(row.bebas || !!row.barangId) && (!Number.isInteger(Number(row.qty)) || Number(row.qty) < 1 || (row.salesOrderDetailId !== undefined && typeof row.qtySisa === 'number' && row.qtySisa > 0 && Number(row.qty) > row.qtySisa))} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} disabled={locked && !row.salesOrderDetailId} title={row.salesOrderDetailId && typeof row.qtySisa === 'number' ? `Qty pesanan: ${row.qtyPesanan ?? '-'} · Sudah terkirim: ${row.qtyTerkirim ?? 0} · Sisa kirim: ${row.qtySisa}` : undefined} />
+                    <Input type="number" className="h-8 text-right text-xs" value={row.qty} min={0} step="any" max={row.salesOrderDetailId && typeof row.qtySisa === 'number' && row.qtySisa > 0 ? row.qtySisa : undefined} aria-invalid={(row.bebas || !!row.barangId) && (!(Number(row.qty) > 0) || (row.salesOrderDetailId !== undefined && typeof row.qtySisa === 'number' && row.qtySisa > 0 && Number(row.qty) > row.qtySisa))} onChange={(e) => updateRow(row.id, 'qty', e.target.value)} disabled={locked && !row.salesOrderDetailId} title={row.salesOrderDetailId && typeof row.qtySisa === 'number' ? `Qty pesanan: ${row.qtyPesanan ?? '-'} · Sudah terkirim: ${row.qtyTerkirim ?? 0} · Sisa kirim: ${row.qtySisa}` : undefined} />
                     {/* === Update #076 — info sisa kirim per baris SO. === */}
                     {row.salesOrderDetailId && typeof row.qtySisa === 'number' && (
                       <p className="mt-0.5 text-[10px] leading-tight text-muted-foreground" title={`Qty pesanan: ${row.qtyPesanan ?? '-'} · Sudah terkirim: ${row.qtyTerkirim ?? 0}`}>
@@ -1036,6 +1038,33 @@ function PesananPenjualanEditForm({ editId, subPage }: { editId: string; subPage
 // FORM: Pengiriman Barang Create
 // ═════════════════════════════════════════════════════════════════════════════
 
+// === Update #093 — qty DESIMAL: pengganti LOKAL stockLineError khusus
+// form DO Penjualan. stockLineError (lib @/lib/delivery-receipt) DIKETAHUI
+// memvalidasi qty bulat dan DIKONGSI dengan GRNI modul Pembelian yang
+// masih bulat — lib tidak diubah supaya pembelian tidak terpengaruh.
+// Aturan yang direplikasi di sini (baris yang akan ikut tersimpan):
+// (1) baris item bebas wajib nama; (2) qty > 0 — DESIMAL boleh (mis. 0.1)
+// maks. 3 angka di belakang koma, paritas validasi backend #093. ===
+function deliveryLineErrorDecimal(rows: FormDetailRow[]): string | null {
+  for (const r of rows) {
+    const isBebas = r.bebas && !r.barangId;
+    if (!r.barangId && !r.bebas) continue; // baris kosong — di-drop filter submit (perilaku lama)
+    const label = r.barangNama || r.itemNama || r.kodeBarang || 'item';
+    if (isBebas && !(r.itemNama || '').trim()) {
+      return `Nama item bebas wajib diisi untuk baris "${label}"`;
+    }
+    const q = Number(r.qty);
+    if (!(q > 0)) {
+      return `Qty untuk "${label}" harus lebih dari 0 — desimal boleh (mis. 0.1)`;
+    }
+    const frac = (r.qty || '').toString().split('.')[1] || '';
+    if (frac.length > 3) {
+      return `Qty untuk "${label}" maksimal 3 angka di belakang koma (mis. 0.125)`;
+    }
+  }
+  return null;
+}
+
 function PengirimanCreateForm({ subPage }: { subPage: string }) {
   const { error: stockError, clearError: clearStockError, handleError: handleStockError } = useStockOperationError('pengiriman_barang');
   const { pelangganOptions, setPelangganOptions, barangOptions, setBarangOptions, satuanOptions, setSatuanOptions, salesOrderOptions, gudangOptions, setGudangOptions, loading: ddLoading } = useDropdowns({ gudangIncludeInactive: true });
@@ -1195,12 +1224,13 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
     if (includedRows.length === 0) {
       errs.detail = 'Pilih minimal satu item untuk dikirim — uncheck item yang belum siap, lalu buat DO untuk sisanya nanti';
     }
-    // === Update #076 — validasi qty parsial per baris SO (1..sisa kirim). ===
+    // === Update #076 — validasi qty parsial per baris SO (0 < qty ≤ sisa kirim).
+    //     Update #093 — qty DESIMAL didukung (mis. 0.1); tidak lagi wajib bulat. ===
     for (const r of includedRows) {
       if (r.salesOrderDetailId && typeof r.qtySisa === 'number' && r.qtySisa > 0) {
         const q = Number(r.qty);
-        if (!Number.isInteger(q) || q < 1 || q > r.qtySisa) {
-          errs.detail = `Qty untuk "${r.barangNama || r.itemNama || r.kodeBarang || 'item'}" harus antara 1 dan sisa kirim (${r.qtySisa})`;
+        if (!(q > 0) || q > r.qtySisa) {
+          errs.detail = `Qty untuk "${r.barangNama || r.itemNama || r.kodeBarang || 'item'}" harus lebih dari 0 dan tidak melebihi sisa kirim (${r.qtySisa}) — desimal boleh (mis. 0.1)`;
           break;
         }
       }
@@ -1210,7 +1240,11 @@ function PengirimanCreateForm({ subPage }: { subPage: string }) {
     // bebas (jasa/manufaktur/custom) boleh tanpa gudang — paritas aturan
     // validasi backend. Update #076: hanya hitung baris terpilih. ===
     if (!fGudangId && includedRows.some((r) => !r.bebas && !!r.barangId)) errs.gudangId = 'Gudang wajib diisi untuk pengiriman yang memuat barang master';
-    const detailError = stockLineError(includedRows);
+    // === Update #093 — ganti stockLineError dengan validator LOKAL
+    //     deliveryLineErrorDecimal (qty desimal; stockLineError di
+    //     @/lib/delivery-receipt memvalidasi qty bulat & dipakai GRNI
+    //     pembelian yang masih bulat — lib dibiarkan utuh). ===
+    const detailError = deliveryLineErrorDecimal(includedRows);
     if (detailError && !errs.detail) errs.detail = detailError;
     if (Object.keys(errs).length) {
       setFormErrors(errs);
