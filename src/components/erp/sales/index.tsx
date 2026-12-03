@@ -3478,6 +3478,31 @@ function PesananTab({ pelangganOptions, syaratBayarOptions, barangOptions, refre
     [cancelTarget, fetchData]
   );
 
+  // ── === Update #094 — FINALISASI SO (DRAFT → final): SO tidak lagi
+  // auto-finalisasi saat disimpan — SO tersimpan DRAFT dulu (bisa diedit
+  // berkali-kali); user memfinalisasi lewat tombol ini (POST
+  // /penjualan/sales-order/{id}/finalize; mirror tombol Finalisasi PO #076).
+  // Persetujuan non-aktif (default) → langsung DIPROSES (pesanan aktif,
+  // muncul di dropdown Pengiriman/Invoice); aktif → masuk antrean
+  // persetujuan. === ──
+  const [finalizingId, setFinalizingId] = useState<string | null>(null);
+  const handleFinalize = useCallback(
+    async (id: string, noPesanan: string) => {
+      if (finalizingId) return;
+      setFinalizingId(id);
+      try {
+        const res = await api.post<SalesOrderResponse>(`/penjualan/sales-order/${id}/finalize`);
+        toast.success(`SO ${res.noPesanan || noPesanan} difinalisasi${res.status === 'DIPROSES' ? ' — pesanan aktif' : res.status === 'DRAFT' ? ' — menunggu persetujuan' : ''}`);
+        fetchData();
+      } catch (e) {
+        toast.error(e instanceof ApiError ? e.detail : 'Gagal memfinalisasi Sales Order');
+      } finally {
+        setFinalizingId(null);
+      }
+    },
+    [finalizingId, fetchData]
+  );
+
   return (
     <div className="space-y-6">
       {/* Summary Cards */}
@@ -3502,7 +3527,7 @@ function PesananTab({ pelangganOptions, syaratBayarOptions, barangOptions, refre
               {/* === Update #042 — SO nilai penuh tanpa PPN; DP bertahap & pelunasan
                   lewat pembuatan Invoice (bisa berkali-kali) dengan field
                   DP/Pelunasan (termin lama hanya histori Kas & Bank). === */}
-              <CardDescription>Daftar seluruh Sales Order (SO) yang telah dicatat — langsung final saat disimpan (tanpa approval); DP bertahap &amp; pelunasan ditagih lewat pembuatan Invoice (bisa berkali-kali) dengan field DP/Pelunasan</CardDescription>
+              <CardDescription>Daftar seluruh Sales Order (SO) yang telah dicatat — disimpan sebagai DRAFT dulu (bisa dikoreksi berkali-kali), klik Finalisasi untuk menjadikan pesanan aktif; DP bertahap &amp; pelunasan ditagih lewat pembuatan Invoice (bisa berkali-kali) dengan field DP/Pelunasan</CardDescription>
             </div>
             <Button
               size="sm"
@@ -3603,7 +3628,8 @@ function PesananTab({ pelangganOptions, syaratBayarOptions, barangOptions, refre
                         DIHAPUS biar rapi. */}
                     <TableHead>Fulfillment Status</TableHead>
                     <TableHead className="w-[110px] text-center">Status</TableHead>
-                    {/* Update #043 — kolom Workflow dihapus (dokumen SO langsung final). */}
+                    {/* Update #043 — kolom Workflow dihapus (finalisasi kini manual
+                        lewat tombol Finalisasi — Update #094, paritas PO #076). */}
                     <TableHead className="w-[100px] text-center">Aksi</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -3689,6 +3715,18 @@ function PesananTab({ pelangganOptions, syaratBayarOptions, barangOptions, refre
                                 {canEditOrder(d.status) ? <Pencil className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
                               </Button>
                             }
+                            {/* === Update #094 — FINALISASI SO: tampil untuk SO DRAFT
+                                (SO tidak lagi auto-finalisasi saat disimpan — draft
+                                dulu, user memfinalisasi sendiri; mirror tombol
+                                Finalisasi PO #076 di modul Pembelian). Selama
+                                DRAFT, SO tidak muncul di dropdown Pengiriman/
+                                Invoice; setelah finalisasi → DIPROSES (aktif). === */}
+                            {d.status === 'DRAFT' && (
+                              <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs text-emerald-600 hover:text-emerald-700" disabled={finalizingId === d.id} onClick={() => void handleFinalize(d.id, d.noPesanan)} title="Finalisasi SO (DRAFT → pesanan aktif; bila persetujuan diaktifkan → masuk antrean persetujuan)">
+                                {finalizingId === d.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                                Finalisasi
+                              </Button>
+                            )}
                             {d.status !== 'DIBATALKAN' && (
                               <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive hover:text-destructive" onClick={() => setCancelTarget(d.id)}>
                                 Batal
