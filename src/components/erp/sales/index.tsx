@@ -3592,7 +3592,13 @@ function PesananTab({ pelangganOptions, syaratBayarOptions, barangOptions, refre
                             <p className="mt-0.5 flex items-center gap-1 text-[10px] font-normal text-amber-700">
                               <FileText className="h-3 w-3" />
                               {d.penawaranNo}
-                              {d.penawaranRevisi && d.penawaranRevisi > 1 ? ` Rev. ${d.penawaranRevisi}` : ''}
+                              {/* === Update #092 — label "Rev. N" = revisiKe − 1
+                                  (konvensi Update #087, sama seperti badge di
+                                  daftar Penawaran & form SO: revisi PERTAMA
+                                  tampil "Rev. 1", dokumen asal tanpa label).
+                                  Baris ini semula menampilkan revisiKe mentah
+                                  sehingga revisi pertama salah tampil "Rev. 2". === */}
+                              {d.penawaranRevisi && d.penawaranRevisi > 1 ? ` Rev. ${d.penawaranRevisi - 1}` : ''}
                             </p>
                           )}
                         </TableCell>
