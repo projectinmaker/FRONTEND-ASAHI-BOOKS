@@ -482,29 +482,31 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
   // ── Bangun payload items (no urut otomatis, qty number, qs teks) ──
   // === Update #085 — supplierId DIKIRIM lagi per baris; barangId TIDAK
   //     dikirim (auto-link via ID PART dikerjakan backend). ===
+  // === Update #096 — kolom item TIDAK LAGI WAJIB (permintaan user, case
+  //     import: kolom kosong harus lolos). Baris dengan ID PART/DESCRIPTION
+  //     kosong tetap bisa disimpan. Baris yang SEMUA isian teksnya kosong
+  //     (ID PART + DESCRIPTION + MATERIAL) dianggap baris kosong UI →
+  //     dilewati diam-diam — mirror aturan import Excel (baris kosong
+  //     sepenuhnya tidak jadi item). Handler submit tetap menolak bila
+  //     hasil akhirnya 0 baris ("Tambahkan minimal satu baris item part"). ===
   const buildItemsPayload = useCallback((): RequestOrderPartItemCreate[] | null => {
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      if (!it.idPart.trim() || !it.description.trim()) {
-        toast.error(`Baris ${i + 1}: ID PART dan DESCRIPTION wajib diisi`);
-        return null;
-      }
-    }
-    return items.map((it, idx) => ({
-      no: idx + 1,
-      idPart: it.idPart.trim(),
-      description: it.description.trim(),
-      material: it.material.trim() || null,
-      qty: Number(it.qty) || 0,
-      // Update #003: QS = kode (tipe seperti ID PART), teks bebas.
-      qs: it.qs.trim() || null,
-      // === Update #085 — supplier per baris dikirim kembali. ===
-      supplierId: it.supplierId || null,
-      // === Update #066 — keterangan checkbox: true → '✓' tercetak; baris
-      //     lama berteks tetap dikirim apa adanya. ===
-      keteranganOrder: keteranganToPayload(it.keteranganOrder),
-      keteranganStok: keteranganToPayload(it.keteranganStok)
-    }));
+    return items
+      .filter((it) => it.idPart.trim() || it.description.trim() || it.material.trim())
+      .map((it, idx) => ({
+        no: idx + 1,
+        idPart: it.idPart.trim(),
+        description: it.description.trim(),
+        material: it.material.trim() || null,
+        qty: Number(it.qty) || 0,
+        // Update #003: QS = kode (tipe seperti ID PART), teks bebas.
+        qs: it.qs.trim() || null,
+        // === Update #085 — supplier per baris dikirim kembali. ===
+        supplierId: it.supplierId || null,
+        // === Update #066 — keterangan checkbox: true → '✓' tercetak; baris
+        //     lama berteks tetap dikirim apa adanya. ===
+        keteranganOrder: keteranganToPayload(it.keteranganOrder),
+        keteranganStok: keteranganToPayload(it.keteranganStok)
+      }));
   }, [items]);
 
   // ── Submit: Simpan Draft (create TANPA finalisasi — Update #085) ──
@@ -1015,8 +1017,10 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                     <Plus className="h-4 w-4" /> Tambah Baris
                   </Button>
                   {/* === Update #076 — import item dari Excel (kolom ID PART /
-                      DESCRIPTION / MATERIAL / QTY; template unduh di bawah). === */}
-                  <Button variant="outline" size="sm" className="gap-1.5" onClick={() => importInputRef.current?.click()} disabled={importing} title="Import baris item dari file Excel (kolom: ID PART, DESCRIPTION, MATERIAL, QTY)">
+                      DESCRIPTION / MATERIAL / QTY; template unduh di bawah).
+                      === Update #096 — semua kolom OPSIONAL: yang kosong tetap
+                      lolos; QTY kosong dianggap 1. === */}
+                  <Button variant="outline" size="sm" className="gap-1.5" onClick={() => importInputRef.current?.click()} disabled={importing} title="Import baris item dari file Excel (kolom: ID PART, DESCRIPTION, MATERIAL, QTY — semua opsional; yang kosong lolos, QTY kosong dianggap 1)">
                     {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Import Excel
                   </Button>
                   <Button
@@ -1026,7 +1030,7 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                     onClick={() => {
                       downloadExcelFile('/produksi/request-order-part/import-template', 'template-import-item-rop.xlsx').catch((e: unknown) => toast.error(e instanceof Error ? e.message : 'Gagal mengunduh template'));
                     }}
-                    title="Unduh template import (ID PART, DESCRIPTION, MATERIAL, QTY)">
+                    title="Unduh template import (ID PART, DESCRIPTION, MATERIAL, QTY — semua kolom opsional)">
                     <FileDown className="h-4 w-4" /> Template
                   </Button>
                   <input
@@ -1042,8 +1046,9 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                   />
                 </div>
               )}
-              {/* === Update #085 — penjelasan kolom tanpa master barang. === */}
-              <p className="text-xs text-muted-foreground">ID PART yang cocok dengan kode barang di master akan ter-link OTOMATIS (stok gudang terbaca di modul Pembelian → Detail ROP; barang baru bisa dibuat saat PO dibuat) · QTY = jumlah yang di-order · QS = kode stok/part (tipe seperti ID PART) · SUPPLIER = pemasok per baris (dipakai PIC Pembelian) · Keterangan ORDER/STOK = centang (✓ tercetak di dokumen; baris lama berteks tetap tampil apa adanya).</p>
+              {/* === Update #085 — penjelasan kolom tanpa master barang.
+                  === Update #096 — catatan import Excel: semua kolom opsional. === */}
+              <p className="text-xs text-muted-foreground">ID PART yang cocok dengan kode barang di master akan ter-link OTOMATIS (stok gudang terbaca di modul Pembelian → Detail ROP; barang baru bisa dibuat saat PO dibuat) · QTY = jumlah yang di-order · QS = kode stok/part (tipe seperti ID PART) · SUPPLIER = pemasok per baris (dipakai PIC Pembelian) · Keterangan ORDER/STOK = centang (✓ tercetak di dokumen; baris lama berteks tetap tampil apa adanya) · Import Excel: semua kolom boleh kosong (baris kosong sepenuhnya dilewati; QTY kosong dianggap 1).</p>
             </div>
 
             {/* ── Bawah tabel: Note (kiri) + tanda tangan 4 kolom (kanan) ── */}
