@@ -22,6 +22,8 @@ export interface TransferBankData {
   nilaiTransfer: number;
   biayaTransfer: number;
   keterangan: string;
+  /** === Update #097 — nama penerima dana ('' bila tidak diisi). === */
+  penerima?: string;
 }
 
 export interface PembayaranRincianItem {
@@ -235,6 +237,8 @@ export function TransferBankPDFTemplate({ data, elementId = 'pdf-content' }: { d
         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
           <InfoCell label="Dari Kas/Bank" value={data.dariKasBank} />
           <InfoCell label="Ke Kas/Bank" value={data.keKasBank} />
+          {/* === Update #097 — PENERIMA dana (tampil hanya bila terisi). === */}
+          {data.penerima && <InfoCell label="Penerima" value={data.penerima} />}
         </div>
         {/* Right: No & Tanggal */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>

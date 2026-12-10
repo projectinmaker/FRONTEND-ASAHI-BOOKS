@@ -1611,7 +1611,9 @@ function CetakTab({ type, id, filters, initialJenis, initialJenisPenerimaan }: {
           keKasBank: res.keKasBank?.akunPerkiraan?.nama || res.keKasBank?.nama || '-',
           nilaiTransfer: Number(res.nilaiTransfer) || 0,
           biayaTransfer: Number(res.biayaTransfer) || 0,
-          keterangan: res.informasi || ''
+          keterangan: res.informasi || '',
+          // === Update #097 — penerima dana ke cetakan Bukti Pindah Buku. ===
+          penerima: res.penerima || ''
         });
       } else if (type === 'rincian-pembayaran') {
         // Laporan daftar pembayaran: ambil SEMUA halaman sesuai filter aktif.

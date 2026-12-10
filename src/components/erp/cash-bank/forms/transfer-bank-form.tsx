@@ -134,6 +134,8 @@ interface TransferBankDraftData {
   nilaiTransfer: string;
   biayaTransfer: string;
   informasi: string;
+  /** === Update #097 — penerima ikut tersimpan di draft. === */
+  penerima: string;
 }
 
 // === Update #082 — parse nilai canonical (string Decimal backend
@@ -174,6 +176,8 @@ export default function TransferBankForm({ mode, id }: Props) {
   const [nilaiTransfer, setNilaiTransfer] = useState('');
   const [biayaTransfer, setBiayaTransfer] = useState('');
   const [informasi, setInformasi] = useState('');
+  // === Update #097 — PENERIMA dana (opsional; teks bebas). ===
+  const [penerima, setPenerima] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Read-only display (edit mode)
@@ -193,6 +197,7 @@ export default function TransferBankForm({ mode, id }: Props) {
     setNilaiTransfer(d.nilaiTransfer || '');
     setBiayaTransfer(d.biayaTransfer || '');
     setInformasi(d.informasi || '');
+    setPenerima(d.penerima || '');
     toast.info('Draft isian dipulihkan', { description: 'Isian terakhir form Pindah Buku dimuat kembali otomatis.' });
   }, []);
 
@@ -208,9 +213,9 @@ export default function TransferBankForm({ mode, id }: Props) {
       return;
     }
     if (isCreate) {
-      draft.saveDraft({ tanggal, dariKasBankId, keKasBankId, nilaiTransfer, biayaTransfer, informasi });
+      draft.saveDraft({ tanggal, dariKasBankId, keKasBankId, nilaiTransfer, biayaTransfer, informasi, penerima });
     }
-  }, [tanggal, dariKasBankId, keKasBankId, nilaiTransfer, biayaTransfer, informasi]);
+  }, [tanggal, dariKasBankId, keKasBankId, nilaiTransfer, biayaTransfer, informasi, penerima]);
 
   // ── Draft otomatis: buang draft → kosongkan form ──
   const handleDiscardDraft = useCallback(() => {
@@ -222,6 +227,7 @@ export default function TransferBankForm({ mode, id }: Props) {
     setNilaiTransfer('');
     setBiayaTransfer('');
     setInformasi('');
+    setPenerima('');
     setErrors({});
   }, []);
 
@@ -265,6 +271,8 @@ export default function TransferBankForm({ mode, id }: Props) {
         setNilaiTransfer(trimDecimalString(res.nilaiTransfer, ''));
         setBiayaTransfer(res.biayaTransfer > 0 ? trimDecimalString(res.biayaTransfer, '') : '');
         setInformasi(res.informasi || '');
+        // === Update #097 — muat penerima tersimpan. ===
+        setPenerima(res.penerima || '');
         setEditNoTransfer(res.noTransfer);
         setEditStatus(res.status);
       } catch (err) {
@@ -301,7 +309,10 @@ export default function TransferBankForm({ mode, id }: Props) {
           keKasBankId,
           nilaiTransfer: nilaiTransferNum,
           biayaTransfer: biayaTransferNum || 0,
-          informasi: informasi.trim() || null
+          informasi: informasi.trim() || null,
+          // === Update #097 — penerima: string kosong '' = MENGOSONGKAN
+          // (backend: strip → null); terisi = nilai baru. ===
+          penerima: penerima.trim()
         };
         await api.put<TransferBankResponse>(`/kas-bank/transfer/${id}`, payload);
         toast.success('Transfer berhasil diperbarui');
@@ -312,7 +323,9 @@ export default function TransferBankForm({ mode, id }: Props) {
           keKasBankId,
           nilaiTransfer: nilaiTransferNum,
           biayaTransfer: biayaTransferNum || undefined,
-          informasi: informasi.trim() || undefined
+          informasi: informasi.trim() || undefined,
+          // === Update #097 — penerima dana (opsional). ===
+          penerima: penerima.trim() || undefined
         };
         await api.post<TransferBankResponse>('/kas-bank/transfer', payload);
         // === Update #081 — pindah buku tidak lagi langsung SELESAI: dokumen
@@ -334,7 +347,7 @@ export default function TransferBankForm({ mode, id }: Props) {
     } finally {
       setSubmitting(false);
     }
-  }, [validate, isEdit, id, tanggal, dariKasBankId, keKasBankId, nilaiTransferNum, biayaTransferNum, informasi, activeTabId, closeTab, refreshListTab]);
+  }, [validate, isEdit, id, tanggal, dariKasBankId, keKasBankId, nilaiTransferNum, biayaTransferNum, informasi, penerima, activeTabId, closeTab, refreshListTab]);
 
   // ── Close tab ──
   const handleClose = useCallback(() => {
@@ -438,6 +451,17 @@ export default function TransferBankForm({ mode, id }: Props) {
                 <p className="text-sm font-medium italic">{terbilangText}</p>
               </div>
             )}
+
+            {/* === Update #097 — PENERIMA dana (opsional). === */}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="penerima-transfer" className="text-xs font-medium">
+                  Penerima
+                </Label>
+                <Input id="penerima-transfer" placeholder="Nama penerima dana (opsional)" value={penerima} onChange={(e) => setPenerima(e.target.value)} className="text-sm" maxLength={255} />
+                <p className="text-[11px] text-muted-foreground">Nama pihak yang menerima dana — tampil di cetakan Bukti Pindah Buku.</p>
+              </div>
+            </div>
 
             <Separator />
 
