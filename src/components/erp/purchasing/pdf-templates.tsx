@@ -664,20 +664,29 @@ export function PembelianPDFTemplate({ data }: { data: PembelianData }) {
           Disetujui Oleh, Diterima oleh (Vendor). Tiap blok: judul, kolom tanda
           tangan, lalu tanggal di bawah kolom.
           Update #004: garis kotak pada space tanda tangan dihapus — cukup
-          ruang kosong (sesuai catatan user). */}
-      <div className="grid grid-cols-3 gap-6 mt-10" style={{ textAlign: 'center' }}>
-        <div>
-          <div style={{ fontWeight: 'bold' }}>Dibuat Oleh</div>
-          {/* space tanda tangan — tanpa garis kotak */}
-          <div style={{ marginTop: '8px', height: '70px' }} />
-          {/* tanggal di bawah space */}
-          <div style={{ marginTop: '6px' }}>Tgl. ____________</div>
+          ruang kosong (sesuai catatan user).
+          === Update #098 — jarak "Dibuat Oleh" ↔ "Disetujui Oleh"
+          DIDEKATKAN (permintaan user): kedua tanda tangan internal kini
+          sepasang RAPAT di kiri (jarak antar-blok 48px — semula tiap blok
+          selebar 1/3 halaman sehingga terlihat berjauhan); tanda tangan
+          "Diterima oleh (Vendor)" tetap terpisah jauh di sisi kanan. === */}
+      <div className="mt-10 flex items-start justify-between" style={{ textAlign: 'center' }}>
+        {/* Pasangan tanda tangan internal — rapat */}
+        <div className="flex items-start" style={{ columnGap: '48px' }}>
+          <div>
+            <div style={{ fontWeight: 'bold' }}>Dibuat Oleh</div>
+            {/* space tanda tangan — tanpa garis kotak */}
+            <div style={{ marginTop: '8px', height: '70px' }} />
+            {/* tanggal di bawah space */}
+            <div style={{ marginTop: '6px' }}>Tgl. ____________</div>
+          </div>
+          <div>
+            <div style={{ fontWeight: 'bold' }}>Disetujui Oleh</div>
+            <div style={{ marginTop: '8px', height: '70px' }} />
+            <div style={{ marginTop: '6px' }}>Tgl. ____________</div>
+          </div>
         </div>
-        <div>
-          <div style={{ fontWeight: 'bold' }}>Disetujui Oleh</div>
-          <div style={{ marginTop: '8px', height: '70px' }} />
-          <div style={{ marginTop: '6px' }}>Tgl. ____________</div>
-        </div>
+        {/* Tanda tangan Vendor — tetap terpisah di kanan */}
         <div>
           <div style={{ fontWeight: 'bold' }}>Diterima oleh (Vendor)</div>
           <div style={{ marginTop: '8px', height: '70px' }} />
