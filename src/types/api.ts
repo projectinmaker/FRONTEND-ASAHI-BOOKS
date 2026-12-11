@@ -1732,8 +1732,6 @@ export interface TransferBankCreate {
   nilaiTransfer: number;
   biayaTransfer?: number;
   informasi?: string | null;
-  /** === Update #097 — nama penerima dana (opsional). === */
-  penerima?: string | null;
 }
 
 export interface TransferBankResponse {
@@ -1745,8 +1743,6 @@ export interface TransferBankResponse {
   nilaiTransfer: number;
   biayaTransfer: number;
   informasi: string | null;
-  /** === Update #097 — nama penerima dana (null bila tidak diisi). === */
-  penerima: string | null;
   autoPostJurnal: boolean;
   status: StatusTransaksi;
   jurnalUmumId: string | null;
@@ -1794,9 +1790,6 @@ export interface TransferBankUpdate {
   nilaiTransfer?: number;
   biayaTransfer?: number;
   informasi?: string | null;
-  /** === Update #097 — kirim string kosong '' untuk MENGOSONGKAN nilai
-   * penerima (null/undefined = tidak berubah — pola exclude_unset). === */
-  penerima?: string;
 }
 
 // ── Penjualan ────────────────────────────────────────────────────────
@@ -4792,6 +4785,10 @@ export interface RequestOrderPartItem {
   supplier: SupplierSimple | null;
   /** Update #037 — info master barang per baris (null bila belum di-link). */
   barang?: RopBarangInfo | null;
+  /** === Update #099 — qty yang sudah dibelanjakan PO aktif menaut baris ini
+   *  (Σ qty baris PO non-BATAL dengan ropItem_id = baris ini; 0 = belum
+   *  dibelanjakan). Dipakai form menandai baris yang tidak boleh dihapus. === */
+  dibeliQty?: number | string;
 }
 
 /** Info master barang nested di baris ROP (update #037). */
@@ -4858,6 +4855,12 @@ export interface RopExportRow {
 
 export interface RequestOrderPartItemCreate {
   no: number;
+  /** === Update #099 — id baris item yang SUDAH ADA (khusus edit ROP):
+   * mengirim id berarti baris itu di-update DI TEMPAT di backend — ID baris
+   * dipertahankan sehingga link PO (rop_item_id) item yang sudah
+   * dibelanjakan tetap utuh. Tanpa id/null = baris baru (ditambahkan).
+   * Create mengabaikan id. === */
+  id?: string | null;
   idPart: string;
   description: string;
   material?: string | null;
@@ -4884,9 +4887,12 @@ export interface RequestOrderPartCreate {
   items: RequestOrderPartItemCreate[];
 }
 
-/** PUT partial — hanya field yang berubah; `items` bila dikirim MENGGANTI
- *  seluruh baris. Boleh untuk DRAFT dan PROSES (Update #085 - tiap simpan edit saat
- * PROSES menaikkan rev; SELESAI/legacy DIBUAT terkunci). */
+/** PUT partial — hanya field yang berubah; `items` bila dikirim berupa PATCH
+ *  PER-BARIS (Update #099): baris ber-id di-update di tempat (link PO
+ *  rop_item_id terjaga), baris tanpa id ditambahkan, baris lama yang hilang
+ *  dihapus hanya bila belum dibelanjakan PO aktif. Boleh untuk DRAFT dan
+ *  PROSES (Update #085 — tiap simpan edit saat PROSES menaikkan rev;
+ *  SELESAI/legacy DIBUAT terkunci). */
 export interface RequestOrderPartUpdate {
   tanggal?: string;
   projectName?: string;

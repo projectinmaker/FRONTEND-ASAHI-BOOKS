@@ -92,6 +92,16 @@ const EMPTY_SIGNATURES: SignatureState = { dibuatOleh: '', diperiksaOleh: '', di
 
 interface RopItemDraft {
   key: string;
+  /** === Update #099 — id baris item TERSIMPAN (hanya baris yang dimuat dari
+   *  server saat edit): dikirim ke backend agar baris di-update DI TEMPAT —
+   *  ID baris dipertahankan sehingga link PO (ropItem) item yang sudah
+   *  dibelanjakan tetap utuh saat ROP PROSES diedit. Baris baru/import tidak
+   *  punya itemId → backend menambahkannya sebagai baris baru. === */
+  itemId?: string;
+  /** === Update #099 — qty yang sudah dibelanjakan PO aktif menaut baris ini
+   *  (dari response; 0 = belum). Dipakai badge "PO" + mengunci tombol hapus
+   *  baris (backend juga menolak penghapusan baris ber-PO aktif). === */
+  dibeliQty?: number;
   idPart: string;
   description: string;
   material: string;
@@ -288,6 +298,10 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
             .sort((a, b) => a.no - b.no)
             .map((it) => ({
               key: newRowKey(),
+              // === Update #099 — bawa id baris tersimpan + qty dibelanjakan
+              //     PO aktif (dipakai payload edit & kunci tombol hapus). ===
+              itemId: it.id,
+              dibeliQty: Number(it.dibeliQty) || 0,
               idPart: it.idPart || '',
               description: it.description || '',
               material: it.material || '',
@@ -494,6 +508,10 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
       .filter((it) => it.idPart.trim() || it.description.trim() || it.material.trim())
       .map((it, idx) => ({
         no: idx + 1,
+        // === Update #099 — bawa id baris tersimpan: backend meng-update
+        // baris itu DI TEMPAT (link PO ropItem terjaga saat ROP PROSES
+        // diedit); baris tanpa id = baris baru. ===
+        id: it.itemId || null,
         idPart: it.idPart.trim(),
         description: it.description.trim(),
         material: it.material.trim() || null,
@@ -661,8 +679,9 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
     if (signatures.diketahuiOleh.trim() !== (detail.diketahuiOleh || '')) payload.diketahuiOleh = signatures.diketahuiOleh.trim() || null;
     if (signatures.disetujuiOleh.trim() !== (detail.disetujuiOleh || '')) payload.disetujuiOleh = signatures.disetujuiOleh.trim() || null;
 
-    // Diff items — `items` bila dikirim MENGGANTI seluruh baris, jadi hanya
-    // kirim bila benar-benar berubah.
+    // Diff items — `items` bila dikirim berupa PATCH PER-BARIS (#099 — baris
+    // ber-id di-update di tempat; sisanya ditambah), jadi hanya kirim bila
+    // benar-benar berubah.
     const origItems = (detail.items || []).slice().sort((a, b) => a.no - b.no);
     const itemsChanged =
       origItems.length !== items.length ||
@@ -695,6 +714,29 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
     try {
       const res = await api.put<RequestOrderPart>(`/produksi/request-order-part/${ropId}`, payload);
       setDetail(res);
+      // === Update #099 — sinkron baris lokal dengan response: baris yang
+      // dikirim ber-id tetap dengan id sama (link PO terjaga); baris baru
+      // mendapat id server (edit berikutnya meng-update di tempat);
+      // dibeliQty diperbarui (badge & kunci hapus). ===
+      setItems(
+        (res.items || [])
+          .slice()
+          .sort((a, b) => a.no - b.no)
+          .map((it) => ({
+            key: newRowKey(),
+            itemId: it.id,
+            dibeliQty: Number(it.dibeliQty) || 0,
+            idPart: it.idPart || '',
+            description: it.description || '',
+            material: it.material || '',
+            qty: it.qty != null && it.qty !== '' ? String(Number(it.qty)) : '',
+            qs: it.qs || '',
+            supplierId: it.supplierId || '',
+            supplierNama: it.supplier?.nama || '',
+            keteranganOrder: it.keteranganOrder || false,
+            keteranganStok: it.keteranganStok || false
+          }))
+      );
       setFormTanggal(res.tanggal ? res.tanggal.slice(0, 10) : formTanggal);
       refreshListTab('production', 'request-order-part');
       // === Update #085 — konfirmasi menampilkan revisi bila status PROSES. ===
@@ -952,7 +994,18 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                     )}
                     {items.map((it, idx) => (
                       <TableRow key={it.key}>
-                        <TableCell className="text-center align-top font-medium tabular-nums">{idx + 1}</TableCell>
+                        <TableCell className="text-center align-top font-medium tabular-nums">
+                          {idx + 1}
+                          {/* === Update #099 — badge qty yang sudah dibelanjakan
+                              PO aktif (0 = tanpa badge). === */}
+                          {(it.dibeliQty ?? 0) > 0 && (
+                            <div className="mt-1">
+                              <span className="inline-flex items-center whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700" title={`Baris ini sudah dibelanjakan PO aktif — qty terbelanja ${it.dibeliQty}. Tidak bisa dihapus dari ROP selama PO penautnya aktif (boleh tetap diedit isian lainnya).`}>
+                                PO {Number(it.dibeliQty).toLocaleString('id-ID')}
+                              </span>
+                            </div>
+                          )}
+                        </TableCell>
                         <TableCell className="align-top">{readOnly ? <span className="font-mono text-xs">{it.idPart || '-'}</span> : <Input value={it.idPart} onChange={(e) => updateItem(idx, { idPart: e.target.value })} placeholder="ID part" className="h-9 font-mono text-xs" aria-label={`ID PART baris ${idx + 1}`} />}</TableCell>
                         <TableCell className="align-top">{readOnly ? it.description || '-' : <Input value={it.description} onChange={(e) => updateItem(idx, { description: e.target.value })} placeholder="Deskripsi part" className="h-9" aria-label={`DESCRIPTION baris ${idx + 1}`} />}</TableCell>
                         <TableCell className="align-top">{readOnly ? it.material || '-' : <Input value={it.material} onChange={(e) => updateItem(idx, { material: e.target.value })} placeholder="Material" className="h-9" aria-label={`MATERIAL baris ${idx + 1}`} />}</TableCell>
@@ -1001,7 +1054,12 @@ export function RequestOrderPartForm({ mode, ropId }: { mode: 'create' | 'edit' 
                         </TableCell>
                         {!readOnly && (
                           <TableCell className="align-top">
-                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive" onClick={() => removeItem(idx)} title={`Hapus baris ${idx + 1}`} aria-label={`Hapus baris ${idx + 1}`}>
+                            {/* === Update #099 — baris yang sudah dibelanjakan PO
+                                aktif TIDAK BISA DIHAPUS dari ROP (link PO
+                                ropItem harus tetap) — tombol dikunci dengan
+                                penjelasan. Backend juga menolak bila
+                                dikirim tanpa barisnya. === */}
+                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive" onClick={() => removeItem(idx)} disabled={(it.dibeliQty ?? 0) > 0} title={(it.dibeliQty ?? 0) > 0 ? 'Baris sudah dibelanjakan PO aktif — tidak bisa dihapus dari ROP. Batalkan/hapus PO penautnya dulu, atau biarkan barisnya tetap ada.' : `Hapus baris ${idx + 1}`} aria-label={(it.dibeliQty ?? 0) > 0 ? `Baris ${idx + 1} sudah dibelanjakan PO — tidak bisa dihapus` : `Hapus baris ${idx + 1}`}>
                               <Trash2 className="h-4 w-4" />
                             </Button>
                           </TableCell>
