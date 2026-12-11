@@ -59,7 +59,12 @@ function typeLabel(t: string): string {
 function fmtDate(v: string | null): string {
   if (!v) return '—';
   try {
-    return new Date(v).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    // === Update #100 — waktu selalu WIB ===
+    // deleted_at tersimpan naive UTC (sesi DB UTC); tanpa akhiran 'Z'
+    // browser membacanya sebagai jam lokal → tampil 7 jam terlambat.
+    // Tambahkan 'Z' lalu format eksplisit timeZone Asia/Jakarta + label WIB.
+    const s = /^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(v) ? `${v}Z` : v;
+    return `${new Date(s).toLocaleString('id-ID', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })} WIB`;
   } catch {
     return v;
   }

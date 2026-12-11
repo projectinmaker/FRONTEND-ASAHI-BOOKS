@@ -136,22 +136,31 @@ const actionBadge = (action: string) => {
   return <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${meta ? meta.cls : 'bg-gray-100 text-gray-600 border-gray-200'}`}>{meta ? meta.label : action}</span>;
 };
 
+// ═══ Update #100 — jam Log Aktivitas selalu WIB ══════════════════════════
+// Backend kini mengirim createdAt sebagai ISO aware WIB (+07:00). Fallback:
+// string ISO NAIVE (tanpa offset) berasal dari nilai DB UTC (sesi DB UTC) —
+// tambahkan 'Z' agar tidak dibaca browser sebagai jam lokal, lalu format
+// dengan timeZone Asia/Jakarta eksplisit + label "WIB" — hasil identik di
+// browser zona waktu apa pun.
+const normalizeIsoWib = (iso: string): string => (/^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(iso) ? `${iso}Z` : iso);
+
 /** Format waktu lengkap (tanggal + jam + detik) untuk baris log.
- *  Bagian tanggal lewat formatter sentral (uniform DD/MM/YYYY); jam tetap
- *  id-ID — "03/01/2026, 14.30.05". */
+ *  Bagian tanggal lewat formatter sentral (uniform DD/MM/YYYY); jam
+ *  id-ID zona WIB — "03/01/2026, 14.30.05 WIB". */
 const formatWaktu = (iso: string | null) => {
   if (!iso) return '—';
-  const d = new Date(iso);
+  const s = normalizeIsoWib(iso);
+  const d = new Date(s);
   if (Number.isNaN(d.getTime())) return '—';
-  return `${formatDateUtil(iso)}, ${d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+  return `${formatDateUtil(s)}, ${d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Jakarta' })} WIB`;
 };
 
 /** Format tanggal singkat (untuk cutoff retensi) — formatter sentral. */
-const formatTanggal = (iso: string | null) => (iso ? formatDateUtil(iso) : '—');
+const formatTanggal = (iso: string | null) => (iso ? formatDateUtil(normalizeIsoWib(iso)) : '—');
 
 const formatJam = (d: Date | null) => {
   if (!d) return '—';
-  return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return `${d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Jakarta' })} WIB`;
 };
 
 /** Tanggal lokal → 'YYYY-MM-DD' (untuk input type=date). */
