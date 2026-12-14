@@ -22,10 +22,12 @@ import { FormTabShell } from '@/components/erp/form-tab-shell';
 import { api, PaginatedResponse, ApiError, downloadFile } from '@/lib/api';
 import { formatRp, formatDate } from '@/lib/pdf-utils';
 import { toCentsHalfUp, hasSubCentPrecision } from '@/lib/money';
+// === Update #101 — export PDF daftar jurnal (snapshot tabel → jsPDF). ===
+import { exportTablesToPdf } from '@/lib/pdf-table-export';
 import { toast } from 'sonner';
 import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
 import type { JurnalUmumListResponse, JurnalUmumDetailResponse, JurnalManualCreate, COADropdownResponse, RefModule, StatusJurnal, WorkflowResponse } from '@/types/api';
-import { BookOpen, Search, ChevronLeft, ChevronRight, Eye, ArrowUpRight, ArrowDownRight, Loader2, Plus, Trash2, FilePlus, Pencil, FileSpreadsheet } from 'lucide-react';
+import { BookOpen, Search, ChevronLeft, ChevronRight, Eye, ArrowUpRight, ArrowDownRight, Loader2, Plus, Trash2, FilePlus, Pencil, FileSpreadsheet, FileText } from 'lucide-react';
 import { WorkflowStateBadge, WorkflowActionsCell, WorkflowBadgeWithHistory } from '@/components/erp/workflow-components';
 import { useWorkflowStates } from '@/lib/use-workflow-states';
 import { useAccessStore } from '@/store/access-store';
@@ -1246,6 +1248,42 @@ function GeneralLedgerList({ subPage: propsSubPage, refreshKey }: { subPage?: st
     }
   };
 
+  // === Update #101 — export daftar jurnal ke PDF — snapshot tabel yang
+  // sedang ditampilkan (filter sama dengan Excel: nilai debounced) → jsPDF
+  // A4 landscape (tabel daftar jurnal lebar, 9–10 kolom). ===
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const handleExportPdf = async () => {
+    const container = document.getElementById('jurnal-list-table');
+    if (!container) {
+      toast.error('Tidak ada tabel untuk diexport — tampilkan daftar jurnal terlebih dahulu.');
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      // Subjudul ringkasan filter aktif — sama dengan yang dikirim ke Excel.
+      const bits: string[] = [];
+      if (searchRef.current) bits.push(`cari "${searchRef.current}"`);
+      if (refModule && refModule !== 'ALL') bits.push(`module ${refModule}`);
+      if (status && status !== 'ALL') bits.push(`status ${status}`);
+      if (tanggalMulai || tanggalAkhir) {
+        const dd = (iso: string) => iso.split('-').reverse().join('/');
+        bits.push(`tanggal ${tanggalMulai ? dd(tanggalMulai) : '…'} — ${tanggalAkhir ? dd(tanggalAkhir) : '…'}`);
+      }
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').slice(0, 12);
+      await exportTablesToPdf(container, {
+        title: 'Daftar Jurnal Umum',
+        subtitle: bits.length ? bits.join(' · ') : 'Semua jurnal (tanpa filter)',
+        filename: `jurnal-umum-${stamp}.pdf`,
+        orientation: 'landscape'
+      });
+      toast.success('Export PDF berhasil');
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : 'Gagal export PDF');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   // Reset to page 0 when filters change
   useEffect(() => {
     setSkip(0);
@@ -1299,6 +1337,11 @@ function GeneralLedgerList({ subPage: propsSubPage, refreshKey }: { subPage?: st
           <Button variant="outline" size="sm" className="gap-2" onClick={handleExportExcel} disabled={exporting}>
             {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
             <span className="hidden sm:inline">Excel</span>
+          </Button>
+          {/* === Update #101 — tombol Export PDF daftar jurnal (.pdf) === */}
+          <Button variant="outline" size="sm" className="gap-2" onClick={handleExportPdf} disabled={exportingPdf}>
+            {exportingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+            <span className="hidden sm:inline">PDF</span>
           </Button>
           <Button
             className="gap-2 shrink-0"
@@ -1397,7 +1440,7 @@ function GeneralLedgerList({ subPage: propsSubPage, refreshKey }: { subPage?: st
               <ErrorCard message={error} onRetry={fetchData} />
             </div>
           ) : (
-            <div className="max-h-96 overflow-y-auto">
+            <div id="jurnal-list-table" className="max-h-96 overflow-y-auto">
               <Table>
                 <TableHeader>
                   <TableRow>

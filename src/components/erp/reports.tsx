@@ -17,6 +17,8 @@ import { formatRp as formatRpIDR } from '@/lib/money';
 // === Uniform tanggal: pakai formatDate sentral (sadar preferensi FORMAT_TANGGAL,
 // default DD/MM/YYYY) — sebelumnya laporan memakai id-ID "3 Okt 2026" sendiri. ===
 import { formatDate as formatDateUtil } from '@/lib/pdf-utils';
+// === Update #101 — export PDF laporan: snapshot tabel terlihat → jsPDF. ===
+import { exportTablesToPdf, periodeLabelFromEndpoint } from '@/lib/pdf-table-export';
 import type { LabaRugiLaporanResponse, NeracaLaporanResponse, ArusKasLaporanResponse, ArusKasItem, BukuBesarLaporanResponse, RekapKasBankLaporanResponse, COADropdownResponse, NeracaSaldoResponse, PerubahanModalResponse, UmurPiutangResponse, UmurHutangResponse, LaporanAkunItem, RekapPpnResponse, RekapPpnMasaItem, RekapPph23Response } from '@/types/api';
 import { FileSpreadsheet, Loader2, AlertCircle, RefreshCw, FileText, CheckCircle2, XCircle, Clock, TrendingUp, Scale, Wallet, BookOpen, PieChart, ArrowLeftRight, Calendar, FileBarChart, Activity, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -121,7 +123,7 @@ const subPageTitles: Record<string, string> = {
   'rekap-pph23': 'Rekap PPh 23'
 };
 
-// ─── Shared: Report Actions (Export Excel) ─────────────────────────────
+// ─── Shared: Report Actions (Export Excel + PDF) ─────────────────────────
 
 function ReportActions({ reportName = 'laporan' }: { reportName?: string }) {
   // === Update ASAHI #024 — tombol Cetak DIHAPUS (output laporan kini
@@ -131,8 +133,13 @@ function ReportActions({ reportName = 'laporan' }: { reportName?: string }) {
   // Spec endpoint dibaca dari registry report-export-store yang ditulis
   // komponen laporan aktif — tombol Excel hanya muncul bila laporan tersebut
   // sudah pernah ditampilkan (spec teregistrasi). ===
+  // === Update #101 — tombol PDF: snapshot tabel laporan yang sedang
+  // ditampilkan → jsPDF A4 (auto landscape untuk tabel lebar). Mengikuti
+  // filter yang sama dengan tombol Excel karena membaca tabel + periode
+  // yang sedang tampil. ===
   const spec = useReportExportStore((s) => s.specs[reportName] ?? null);
   const [exporting, setExporting] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const handleExportExcel = async () => {
     if (!spec) return;
@@ -147,12 +154,43 @@ function ReportActions({ reportName = 'laporan' }: { reportName?: string }) {
     }
   };
 
+  const handleExportPdf = async () => {
+    // === Update #101 — tabel laporan aktif ditandai data-report-table="<id>"
+    // oleh komponen laporan; PDF membaca tabel yang SEDANG ditampilkan. ===
+    const container = document.querySelector<HTMLElement>(`[data-report-table="${reportName}"]`);
+    if (!container) {
+      toast.error('Tidak ada tabel untuk diexport — tampilkan laporan terlebih dahulu.');
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      const base = (spec?.filename ?? `laporan-${reportName}`).replace(/\.xlsx$/i, '');
+      await exportTablesToPdf(container, {
+        title: subPageTitles[reportName] || 'Laporan',
+        subtitle: spec ? periodeLabelFromEndpoint(spec.endpoint) : undefined,
+        filename: `${base}.pdf`
+      });
+      toast.success('Export PDF berhasil');
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : 'Gagal export PDF');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="flex items-center gap-2">
       {spec && (
         <Button size="sm" variant="outline" className="gap-2" onClick={handleExportExcel} disabled={exporting}>
           {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
           <span className="hidden sm:inline">Excel</span>
+        </Button>
+      )}
+      {spec && (
+        /* === Update #101 — tombol Export PDF laporan (tampil bersama Excel). === */
+        <Button size="sm" variant="outline" className="gap-2" onClick={handleExportPdf} disabled={exportingPdf}>
+          {exportingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+          <span className="hidden sm:inline">PDF</span>
         </Button>
       )}
     </div>
@@ -342,7 +380,7 @@ function LabaRugiReport() {
   const labaUsaha = labaUsahaRaw != null ? Number(labaUsahaRaw) : Number(data?.labaKotor ?? 0) - Number(data?.totalBeban ?? 0);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="laba-rugi">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
 
       {loading && <ReportSkeleton rows={8} />}
@@ -545,7 +583,7 @@ function NeracaReport() {
   const isEmpty = data && data.aset.length === 0 && data.kewajiban.length === 0 && data.ekuitas.length === 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="neraca">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
 
       {loading && <ReportSkeleton rows={8} />}
@@ -896,7 +934,7 @@ function ArusKasReport() {
   const rekonsiliasiSeimbang = selisihRekonsiliasi === 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="arus-kas">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
 
       {loading && <ReportSkeleton rows={6} />}
@@ -1035,7 +1073,7 @@ function BukuBesarReport() {
   const activePresetKey = reportPresetOptions().find((p) => p.dari === dari && p.sampai === sampai)?.key;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="rincian-buku-besar">
       <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-4">
         <div className="flex flex-col gap-1.5 flex-1 min-w-[240px]">
           <Label className="text-xs font-medium text-muted-foreground">Akun Perkiraan</Label>
@@ -1212,7 +1250,7 @@ function MutasiKasReport() {
   }, [fetchData]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="mutasi-kas">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
 
       {loading && <ReportSkeleton rows={6} />}
@@ -1317,7 +1355,7 @@ function MutasiBankReport() {
   }, [fetchData]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="mutasi-bank">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
 
       {loading && <ReportSkeleton rows={6} />}
@@ -1429,7 +1467,7 @@ function RekapKasBankReport() {
   const totalSaldoAkhir = data ? data.akun.reduce((s, a) => s + Number(a.saldoAkhir), 0) : 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="rekap-kas-bank">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
 
       {loading && <ReportSkeleton rows={4} />}
@@ -1550,7 +1588,7 @@ function NeracaSaldoReport() {
   const isBalanced = data ? Number(data.selisih) === 0 : true;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="neraca-saldo">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
       {loading && <ReportSkeleton rows={6} />}
       {error && <ReportError message={error} onRetry={fetchData} />}
@@ -1664,7 +1702,7 @@ function PerubahanModalReport() {
   }, [fetchData]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="perubahan-modal">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
       {loading && <ReportSkeleton rows={6} />}
       {error && <ReportError message={error} onRetry={fetchData} />}
@@ -1773,7 +1811,7 @@ function UmurPiutangReport() {
   }, []);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="umur-piutang">
       <SingleDateFilter tanggal={tanggal} onTanggalChange={setTanggal} onSubmit={fetchData} loading={loading} />
       {loading && <ReportSkeleton rows={6} />}
       {error && <ReportError message={error} onRetry={fetchData} />}
@@ -1888,7 +1926,7 @@ function UmurHutangReport() {
   }, []);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="umur-hutang">
       <SingleDateFilter tanggal={tanggal} onTanggalChange={setTanggal} onSubmit={fetchData} loading={loading} />
       {loading && <ReportSkeleton rows={6} />}
       {error && <ReportError message={error} onRetry={fetchData} />}
@@ -2072,7 +2110,7 @@ function RekapPpnReport() {
   const total = data?.total;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="rekap-ppn">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
       <p className="text-xs text-muted-foreground">Dokumen yang dibatalkan (jurnal pembalik) otomatis dikecualikan. Data terikat perusahaan aktif (ASAHI).</p>
 
@@ -2218,7 +2256,7 @@ function RekapPph23Report() {
   }, [fetchData]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-report-table="rekap-pph23">
       <DateRangeFilter dari={dari} sampai={sampai} onDariChange={setDari} onSampaiChange={setSampai} onSubmit={fetchData} loading={loading} />
 
       {loading && <ReportSkeleton rows={6} />}

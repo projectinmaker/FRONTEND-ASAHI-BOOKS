@@ -1732,6 +1732,8 @@ export interface TransferBankCreate {
   nilaiTransfer: number;
   biayaTransfer?: number;
   informasi?: string | null;
+  /** === Update #097 — nama penerima dana (opsional). === */
+  penerima?: string | null;
 }
 
 export interface TransferBankResponse {
@@ -1743,6 +1745,8 @@ export interface TransferBankResponse {
   nilaiTransfer: number;
   biayaTransfer: number;
   informasi: string | null;
+  /** === Update #097 — nama penerima dana (null bila tidak diisi). === */
+  penerima: string | null;
   autoPostJurnal: boolean;
   status: StatusTransaksi;
   jurnalUmumId: string | null;
@@ -1790,6 +1794,9 @@ export interface TransferBankUpdate {
   nilaiTransfer?: number;
   biayaTransfer?: number;
   informasi?: string | null;
+  /** === Update #097 — kirim string kosong '' untuk MENGOSONGKAN nilai
+   * penerima (null/undefined = tidak berubah — pola exclude_unset). === */
+  penerima?: string;
 }
 
 // ── Penjualan ────────────────────────────────────────────────────────
