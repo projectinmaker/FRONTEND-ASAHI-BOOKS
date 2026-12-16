@@ -20,13 +20,13 @@ import { useFormDraft, draftKey } from '@/hooks/use-form-draft';
 import { DraftIndicator } from '@/components/erp/draft-indicator';
 import { FormTabShell } from '@/components/erp/form-tab-shell';
 import { api, PaginatedResponse, ApiError, downloadFile } from '@/lib/api';
-import { formatRp, formatDate } from '@/lib/pdf-utils';
+import { formatRp, formatDate, generatePDF } from '@/lib/pdf-utils';
+// === Update #104 — nama usaha (Profil Perusahaan) untuk kop PDF. ===
+import { useCompanyInfo } from '@/store/company-store';
 import { toCentsHalfUp, hasSubCentPrecision } from '@/lib/money';
-// === Update #101 — export PDF daftar jurnal (snapshot tabel → jsPDF). ===
-import { exportTablesToPdf } from '@/lib/pdf-table-export';
 import { toast } from 'sonner';
 import { SearchableDropdown } from '@/components/ui/searchable-dropdown';
-import type { JurnalUmumListResponse, JurnalUmumDetailResponse, JurnalManualCreate, COADropdownResponse, RefModule, StatusJurnal, WorkflowResponse } from '@/types/api';
+import type { JurnalUmumListResponse, JurnalUmumDetailResponse, JurnalManualCreate, COADropdownResponse, RefModule, StatusJurnal, WorkflowResponse, JurnalExportRowsResponse } from '@/types/api';
 import { BookOpen, Search, ChevronLeft, ChevronRight, Eye, ArrowUpRight, ArrowDownRight, Loader2, Plus, Trash2, FilePlus, Pencil, FileSpreadsheet, FileText } from 'lucide-react';
 import { WorkflowStateBadge, WorkflowActionsCell, WorkflowBadgeWithHistory } from '@/components/erp/workflow-components';
 import { useWorkflowStates } from '@/lib/use-workflow-states';
@@ -138,6 +138,13 @@ interface GeneralLedgerProps {
 }
 
 // ─── Jurnal Detail Tab (rendered in tab) ─────────────────────────────────────
+
+/** === Update #102 — angka akuntansi 2 desimal TANPA prefiks Rp (paritas
+ * kolom Debet/Credit Excel '#,##0.00' — bukan formatRp yang berprefiks). === */
+function fmtJurnalNum(v: number | null): string {
+  if (v == null) return '';
+  return new Intl.NumberFormat('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v);
+}
 
 function JurnalUmumDetailTab({ jurnalId }: { jurnalId: string }) {
   const [detail, setDetail] = useState<JurnalUmumDetailResponse | null>(null);
@@ -1248,38 +1255,45 @@ function GeneralLedgerList({ subPage: propsSubPage, refreshKey }: { subPage?: st
     }
   };
 
-  // === Update #101 — export daftar jurnal ke PDF — snapshot tabel yang
-  // sedang ditampilkan (filter sama dengan Excel: nilai debounced) → jsPDF
-  // A4 landscape (tabel daftar jurnal lebar, 9–10 kolom). ===
+  // === Update #102 — export PDF Jurnal Umum LEVEL BARIS — output kini
+  // IDENTIK dengan export Excel (#025): satu baris per DETAIL jurnal
+  // (akun), 11 kolom + baris TOTAL, kop nama usaha (#104). Sumber data =
+  // endpoint baru GET /jurnal/export-rows (helper BERSAMA dengan builder
+  // Excel di backend) → tabel dirender off-screen → jsPDF A4 landscape
+  // (pola #080 Pesanan Pembelian). Menggantikan pendekatan #101 (snapshot
+  // tabel daftar header-level yang tampil — kolomnya tidak sepadan dengan
+  // Excel). Filter sama dengan Excel: nilai debounced + refModule/status/
+  // rentang tanggal. ===
   const [exportingPdf, setExportingPdf] = useState(false);
+  // Baris untuk render off-screen PDF (non-null hanya selama generate).
+  const [jurnalPdfData, setJurnalPdfData] = useState<JurnalExportRowsResponse | null>(null);
+  const company = useCompanyInfo();
+
   const handleExportPdf = async () => {
-    const container = document.getElementById('jurnal-list-table');
-    if (!container) {
-      toast.error('Tidak ada tabel untuk diexport — tampilkan daftar jurnal terlebih dahulu.');
-      return;
-    }
     setExportingPdf(true);
     try {
-      // Subjudul ringkasan filter aktif — sama dengan yang dikirim ke Excel.
-      const bits: string[] = [];
-      if (searchRef.current) bits.push(`cari "${searchRef.current}"`);
-      if (refModule && refModule !== 'ALL') bits.push(`module ${refModule}`);
-      if (status && status !== 'ALL') bits.push(`status ${status}`);
-      if (tanggalMulai || tanggalAkhir) {
-        const dd = (iso: string) => iso.split('-').reverse().join('/');
-        bits.push(`tanggal ${tanggalMulai ? dd(tanggalMulai) : '…'} — ${tanggalAkhir ? dd(tanggalAkhir) : '…'}`);
+      const params = new URLSearchParams();
+      if (searchRef.current) params.set('search', searchRef.current);
+      if (refModule && refModule !== 'ALL') params.set('ref_module', refModule);
+      if (status && status !== 'ALL') params.set('status', status);
+      if (tanggalMulai) params.set('tanggalMulai', tanggalMulai);
+      if (tanggalAkhir) params.set('tanggalAkhir', tanggalAkhir);
+      const qs = params.toString();
+      const res = await api.get<JurnalExportRowsResponse>(`/jurnal/export-rows${qs ? `?${qs}` : ''}`);
+      if (!res.rows.length) {
+        toast.error('Tidak ada data jurnal untuk diexport (sesuai filter aktif)');
+        return;
       }
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '').slice(0, 12);
-      await exportTablesToPdf(container, {
-        title: 'Daftar Jurnal Umum',
-        subtitle: bits.length ? bits.join(' · ') : 'Semua jurnal (tanpa filter)',
-        filename: `jurnal-umum-${stamp}.pdf`,
-        orientation: 'landscape'
-      });
-      toast.success('Export PDF berhasil');
+      setJurnalPdfData(res);
+      // Tunggu React commit render container off-screen sebelum capture.
+      await new Promise((r) => setTimeout(r, 400));
+      const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      await generatePDF('jurnal-export-pdf-root', `jurnal-umum-${stamp}.pdf`, { orientation: 'landscape' });
+      toast.success(`Export PDF tersimpan: jurnal-umum-${stamp}.pdf`);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : 'Gagal export PDF');
+      toast.error(err instanceof ApiError ? err.detail : 'Gagal export PDF');
     } finally {
+      setJurnalPdfData(null);
       setExportingPdf(false);
     }
   };
@@ -1338,7 +1352,8 @@ function GeneralLedgerList({ subPage: propsSubPage, refreshKey }: { subPage?: st
             {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileSpreadsheet className="h-3.5 w-3.5" />}
             <span className="hidden sm:inline">Excel</span>
           </Button>
-          {/* === Update #101 — tombol Export PDF daftar jurnal (.pdf) === */}
+          {/* === Update #102 — tombol Export PDF jurnal line-level (identik
+              output Excel; sebelumnya #101 snapshot tabel daftar). === */}
           <Button variant="outline" size="sm" className="gap-2" onClick={handleExportPdf} disabled={exportingPdf}>
             {exportingPdf ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
             <span className="hidden sm:inline">PDF</span>
@@ -1587,6 +1602,75 @@ function GeneralLedgerList({ subPage: propsSubPage, refreshKey }: { subPage?: st
           )}
         </CardContent>
       </Card>
+
+      {/* === Update #102 — container off-screen PDF Jurnal Umum LEVEL BARIS
+          (identik output Excel /jurnal/export — helper bersama di backend;
+          hanya dirender saat export PDF berjalan, pola #080 Pesanan
+          Pembelian). Kop nama usaha — Update #104. === */}
+      {jurnalPdfData && (
+        <div id="jurnal-export-pdf-root" aria-hidden style={{ position: 'absolute', left: '-99999px', top: 0, width: '1400px', background: '#ffffff', padding: '28px 32px', fontFamily: 'Arial, Helvetica, sans-serif' }}>
+          {/* Kop laporan */}
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.2 }}>{company.name}</div>
+            <div style={{ fontSize: 15, fontWeight: 700, marginTop: 8 }}>JURNAL UMUM</div>
+            <div style={{ fontSize: 11, color: '#555555', marginTop: 4 }}>
+              {jurnalPdfData.period}
+              {' · '}Total baris: {jurnalPdfData.rows.length}
+            </div>
+            <div style={{ fontSize: 10, color: '#888888', marginTop: 2 }}>Dicetak: {formatDate(new Date().toISOString())}</div>
+          </div>
+          <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+            <thead>
+              <tr>
+                {[
+                  { t: 'POSTING', w: 85 },
+                  { t: 'TANGGAL TRANSAKSI', w: 80 },
+                  { t: 'NO. VOUCHER', w: 115 },
+                  { t: 'MODUL REFERENSI', w: 105 },
+                  { t: 'NO. REFERENSI', w: 125 },
+                  { t: 'JURNAL', w: 250 },
+                  { t: 'D/C', w: 30 },
+                  { t: 'DEBET', w: 95 },
+                  { t: 'CREDIT', w: 95 },
+                  { t: 'KETERANGAN', w: 0 },
+                  { t: 'STATUS', w: 80 }
+                ].map((c) => (
+                  <th key={c.t} style={{ width: c.w || undefined, border: '1px solid #999999', background: '#F2F2F2', padding: '6px 8px', fontSize: 11, fontWeight: 700, textAlign: c.t === 'DEBET' || c.t === 'CREDIT' ? 'right' : 'left' }}>
+                    {c.t}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {jurnalPdfData.rows.map((r, i) => (
+                <tr key={i}>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11 }}>{r.posting}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11 }}>{r.tanggal ? formatDate(r.tanggal) : ''}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, fontFamily: 'monospace' }}>{r.noVoucher}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11 }}>{r.modulReferensi}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11 }}>{r.noReferensi}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, wordBreak: 'break-word' }}>{r.jurnal}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, textAlign: 'center' }}>{r.dc}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, textAlign: 'right' }}>{fmtJurnalNum(r.debet)}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, textAlign: 'right' }}>{fmtJurnalNum(r.kredit)}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11, wordBreak: 'break-word' }}>{r.keterangan}</td>
+                  <td style={{ border: '1px solid #CCCCCC', padding: '4px 8px', fontSize: 11 }}>{r.status}</td>
+                </tr>
+              ))}
+              {/* Baris TOTAL — idiom SUBTOTAL sheet JURNAL (paritas Excel). */}
+              <tr>
+                <td colSpan={6} style={{ border: '1px solid #999999', padding: '6px 8px', fontSize: 11, fontWeight: 700 }}>
+                  TOTAL
+                </td>
+                <td style={{ border: '1px solid #999999', padding: '6px 8px', fontSize: 11 }}></td>
+                <td style={{ border: '1px solid #999999', padding: '6px 8px', fontSize: 11, fontWeight: 700, textAlign: 'right' }}>{fmtJurnalNum(jurnalPdfData.totalDebet)}</td>
+                <td style={{ border: '1px solid #999999', padding: '6px 8px', fontSize: 11, fontWeight: 700, textAlign: 'right' }}>{fmtJurnalNum(jurnalPdfData.totalKredit)}</td>
+                <td colSpan={2} style={{ border: '1px solid #999999', padding: '6px 8px', fontSize: 11 }}></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

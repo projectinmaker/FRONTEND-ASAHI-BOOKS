@@ -28,6 +28,10 @@
 import { generatePDF } from '@/lib/pdf-utils';
 
 export interface TablePdfOptions {
+  /** === Update #104 — nama usaha (Profil Perusahaan) — baris pertama kop PDF. ===
+   * Bila diisi, tampil paling atas (20px bold) di atas judul laporan —
+   * paritas kop PDF Pesanan Pembelian/ROP (#080) dan kop Excel report_sheet. */
+  companyName?: string;
   /** Judul di kepala PDF. */
   title: string;
   /** Subjudul — mis. "Periode: 01/12/2025 — 31/12/2025" atau ringkasan filter. */
@@ -91,8 +95,13 @@ export async function exportTablesToPdf(container: HTMLElement, opts: TablePdfOp
   wrapper.style.cssText = ['position:fixed', 'left:-9999px', 'top:0', 'z-index:-1', 'background:#ffffff', 'color:#0f172a', 'padding:16px', `width:${Math.max(maxWidth, 760)}px`].join(';');
 
   const head = document.createElement('div');
+  // === Update #104 — kop: nama usaha (bila diberikan) di atas judul laporan.
+  // Dengan company → company 20px bold + judul 15px bold (paritas kop PDF
+  // daftar Pesanan Pembelian #080); tanpa company → tampilan lama (judul 22px). ===
+  const companyLine = opts.companyName ? `<div style="font-size:20px;font-weight:700;color:#0f172a;line-height:1.2;margin-bottom:2px;">${escapeHtml(opts.companyName)}</div>` : '';
+  const titleSize = opts.companyName ? 15 : 22;
   const sub = opts.subtitle ? `<div style="font-size:13px;color:#475569;margin-bottom:4px;">${escapeHtml(opts.subtitle)}</div>` : '';
-  head.innerHTML = `<div style="font-size:22px;font-weight:700;color:#0f172a;margin-bottom:2px;">${escapeHtml(opts.title)}</div>` + sub + `<div style="font-size:11px;color:#94a3b8;margin-bottom:12px;">${escapeHtml(dicetakWib())}</div>`;
+  head.innerHTML = companyLine + `<div style="font-size:${titleSize}px;font-weight:700;color:#0f172a;margin-bottom:2px;">${escapeHtml(opts.title)}</div>` + sub + `<div style="font-size:11px;color:#94a3b8;margin-bottom:12px;">${escapeHtml(dicetakWib())}</div>`;
   wrapper.appendChild(head);
 
   tables.forEach((t, i) => {

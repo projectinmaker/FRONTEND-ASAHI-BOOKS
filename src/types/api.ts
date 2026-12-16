@@ -1083,6 +1083,22 @@ export interface SalesOrderSimple {
   penawaranId?: string | null;
 }
 
+// === Update #103 — baris export daftar Sales Order (Excel & PDF). ===
+// Satu baris = satu ITEM SO (flat, header SO diulang per item) — mirror
+// PoExportRow #080. Dipakai endpoint /penjualan/sales-order/export-rows
+// (JSON → render PDF FE). Keterangan = Customer PO Number (fallback
+// keterangan header SO); deskripsiBarang = nama barang / item bebas #032.
+// ═══════════════════════════════════════════════════════════════════════════
+export interface SoExportRow {
+  noPesanan: string;
+  tglPesan: string | null;
+  tglPermintaan: string | null;
+  namaPelanggan: string;
+  keterangan: string;
+  deskripsiBarang: string;
+  qtyDipesan: number;
+}
+
 export interface PurchaseOrderSimple {
   id: string;
   noPesanan: string;
@@ -2970,6 +2986,32 @@ export interface AssetReconciliationSummaryResponse {
 }
 
 // ── Jurnal Umum (General Ledger) ─────────────────────────────────────
+// === Update #102 — baris export Jurnal Umum level DETAIL (JSON /jurnal/
+// export-rows) → render PDF line-level FE — output IDENTIK Excel /export:
+// satu baris per akun, 11 kolom + totalDebet/totalKredit + label periode. ===
+export interface JurnalExportRow {
+  posting: string;
+  /** ISO "YYYY-MM-DD" — BE mengirim date isoformat. */
+  tanggal: string;
+  noVoucher: string;
+  modulReferensi: string;
+  noReferensi: string;
+  /** "kode - nama akun". */
+  jurnal: string;
+  dc: 'D' | 'C';
+  debet: number | null;
+  kredit: number | null;
+  keterangan: string;
+  status: string;
+}
+
+export interface JurnalExportRowsResponse {
+  rows: JurnalExportRow[];
+  totalDebet: number;
+  totalKredit: number;
+  /** Label periode — "Periode: dd/mm/yyyy - dd/mm/yyyy" / "Semua Periode". */
+  period: string;
+}
 
 // RefModule enum — sesuai backend app/models/transaksi/jurnal.py
 // Setelah RefModule refactor Phase 1: 26 enum (20 canonical + 6 legacy).

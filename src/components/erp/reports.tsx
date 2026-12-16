@@ -19,6 +19,8 @@ import { formatRp as formatRpIDR } from '@/lib/money';
 import { formatDate as formatDateUtil } from '@/lib/pdf-utils';
 // === Update #101 — export PDF laporan: snapshot tabel terlihat → jsPDF. ===
 import { exportTablesToPdf, periodeLabelFromEndpoint } from '@/lib/pdf-table-export';
+// === Update #104 — nama usaha (Profil Perusahaan) untuk kop PDF laporan. ===
+import { useCompanyInfo } from '@/store/company-store';
 import type { LabaRugiLaporanResponse, NeracaLaporanResponse, ArusKasLaporanResponse, ArusKasItem, BukuBesarLaporanResponse, RekapKasBankLaporanResponse, COADropdownResponse, NeracaSaldoResponse, PerubahanModalResponse, UmurPiutangResponse, UmurHutangResponse, LaporanAkunItem, RekapPpnResponse, RekapPpnMasaItem, RekapPph23Response } from '@/types/api';
 import { FileSpreadsheet, Loader2, AlertCircle, RefreshCw, FileText, CheckCircle2, XCircle, Clock, TrendingUp, Scale, Wallet, BookOpen, PieChart, ArrowLeftRight, Calendar, FileBarChart, Activity, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -140,6 +142,8 @@ function ReportActions({ reportName = 'laporan' }: { reportName?: string }) {
   const spec = useReportExportStore((s) => s.specs[reportName] ?? null);
   const [exporting, setExporting] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  // === Update #104 — nama usaha dari Profil Perusahaan (fail-open default). ===
+  const company = useCompanyInfo();
 
   const handleExportExcel = async () => {
     if (!spec) return;
@@ -166,6 +170,7 @@ function ReportActions({ reportName = 'laporan' }: { reportName?: string }) {
     try {
       const base = (spec?.filename ?? `laporan-${reportName}`).replace(/\.xlsx$/i, '');
       await exportTablesToPdf(container, {
+        companyName: company.name,
         title: subPageTitles[reportName] || 'Laporan',
         subtitle: spec ? periodeLabelFromEndpoint(spec.endpoint) : undefined,
         filename: `${base}.pdf`
